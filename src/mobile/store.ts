@@ -4,16 +4,14 @@ import { api, type TreeNode } from "../lib/api";
 import { parseSortConfig, type CustomOrder, type SortConfig } from "../lib/treeSort";
 import { mobileApi, type VaultConfig, type VaultInput } from "./api";
 import { countNotes } from "./browse";
-import { DEFAULT_READER, loadPrefs, savePrefs, type FontSize, type ReaderPrefs, type RecentOpen, type VaultMeta } from "./prefs";
+import { DEFAULT_READER, loadPrefs, normalizeReadSize, savePrefs, type ReaderPrefs, type RecentOpen, type VaultMeta } from "./prefs";
 import { THEMES, isDarkTheme } from "../lib/themes";
-
-export const FONT_PX: Record<FontSize, number> = { small: 14, medium: 16, large: 18, xlarge: 20 };
 
 /** tokens.css 里浅色是默认值，其余主题是 :root 上的类名 */
 function applyReader(r: ReaderPrefs) {
   const root = document.documentElement;
   for (const t of THEMES) if (t.id !== "light") root.classList.toggle(t.id, t.id === r.theme);
-  root.style.setProperty("--read-size", `${FONT_PX[r.size]}px`);
+  root.style.setProperty("--read-size", `${normalizeReadSize(r.size)}px`);
   // 状态栏的图标颜色跟着主题：深色主题用浅色图标
   void mobileApi.systemBars(!isDarkTheme(r.theme)).catch(() => {});
 }
@@ -95,7 +93,9 @@ export const useMobile = defineStore("mobile", () => {
   }
 
   async function setReader(change: Partial<ReaderPrefs>) {
-    reader.value = { ...reader.value, ...change };
+    const next = { ...reader.value, ...change };
+    next.size = normalizeReadSize(next.size);
+    reader.value = next;
     applyReader(reader.value);
     await persist();
   }
@@ -146,7 +146,7 @@ export const useMobile = defineStore("mobile", () => {
     }
     const prefs = await loadPrefs();
     meta.value = prefs.meta;
-    reader.value = prefs.reader;
+    reader.value = { ...prefs.reader, size: normalizeReadSize(prefs.reader.size) };
     recent.value = prefs.recent;
     applyReader(reader.value);
     vaults.value = await mobileApi.listVaults();

@@ -6,7 +6,8 @@
 .doc-size-hint { position: absolute; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font: 13px var(--f-ui); color: var(--ink); font-variant-numeric: tabular-nums; pointer-events: none }
 /* 自适应宽度时 --note-w 为 none，正文铺满编辑区 */
 .doc { position: relative; max-width: var(--note-w, var(--doc-w)); margin: 0 auto; padding: 44px 56px 20px; font-family: var(--doc-font, var(--f-body)); font-size: var(--doc-size, 15px); line-height: var(--doc-lh, 1.78); color: var(--ink) }
-.doc-title { font-family: var(--f-title); font-size: 28px; font-weight: 600; line-height: 1.3; margin-bottom: 10px; letter-spacing: .01em; word-break: break-word; outline: none; border-radius: 3px }
+/* 相对正文字号：15px 时与原先的 28px 相同，放大正文时标题一起变大 */
+.doc-title { font-family: var(--f-title); font-size: calc(var(--doc-size, 15px) * 28 / 15); font-weight: 600; line-height: 1.3; margin-bottom: 10px; letter-spacing: .01em; word-break: break-word; outline: none; border-radius: 3px }
 .doc-title:focus { box-shadow: 0 2px 0 var(--accent-soft) }
 .doc-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 30px; font-size: 12px; color: var(--muted) }
 .chip { padding: 1px 9px; border-radius: 3px; background: color-mix(in srgb, var(--md-tag) var(--md-mix), transparent); color: var(--md-tag); line-height: 20px }
@@ -15,10 +16,10 @@
 
 .pm { outline: none; min-height: 200px; white-space: pre-wrap; word-wrap: break-word }
 .pm h1, .pm h2, .pm h3, .pm h4, .pm h5, .pm h6 { position: relative; font-weight: 600; line-height: 1.5; margin: 30px 0 8px }
-.pm h1 { font-size: 24px }
-.pm h2 { font-size: 19px }
-.pm h3 { font-size: 17px }
-.pm h4, .pm h5, .pm h6 { font-size: 15px }
+.pm h1 { font-size: calc(var(--doc-size, 15px) * 24 / 15) }
+.pm h2 { font-size: calc(var(--doc-size, 15px) * 19 / 15) }
+.pm h3 { font-size: calc(var(--doc-size, 15px) * 17 / 15) }
+.pm h4, .pm h5, .pm h6 { font-size: var(--doc-size, 15px) }
 .pm h1::before, .pm h2::before, .pm h3::before, .pm h4::before, .pm h5::before, .pm h6::before { position: absolute; left: -30px; top: 50%; transform: translateY(-50%); font: 600 10px/1 var(--f-code); color: var(--muted); opacity: .75; pointer-events: none }
 .pm h1::before { content: "H1" }
 .pm h2::before { content: "H2" }

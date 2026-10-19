@@ -8,6 +8,7 @@ describe("电子书排版样式", () => {
     const css = readerCss(base);
     expect(css).toContain("html, body { background: #1b1c1e !important; color: #e4e4e4 !important; }");
     expect(css).toContain("font-size: 20px !important");
+    expect(css).toContain("h1 { font-size: 1.5em !important; }");
     expect(css).toMatch(/p, div[^{]*\{ line-height: 2\.2 !important/);
     expect(css).toContain("\"Spark Serif\"");
   });

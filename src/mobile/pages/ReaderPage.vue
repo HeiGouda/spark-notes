@@ -100,7 +100,7 @@ function jump(id: string) {
 
 <template>
   <div class="page bare">
-    <div class="top">
+    <div class="top read-top">
       <button class="ib" @click="back()"><Icon name="back" /></button>
       <h1>{{ title }}</h1>
       <button class="ib" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>

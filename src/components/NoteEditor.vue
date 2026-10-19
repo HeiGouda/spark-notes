@@ -5,7 +5,7 @@ const scrollMemory = new Map<string, number>();
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useSettingsStore } from "../stores/settings";
+import { EDITOR_FONT_MAX, EDITOR_FONT_MIN, useSettingsStore } from "../stores/settings";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import BacklinksPanel from "./BacklinksPanel.vue";
@@ -477,7 +477,7 @@ function onWheel(e: WheelEvent) {
   if (Math.abs(wheelAcc) < 50) return;
   const next = settings.editorFontSize + (wheelAcc < 0 ? 1 : -1);
   wheelAcc = 0;
-  if (next >= 13 && next <= 24) settings.patchEditor({ editorFontSize: next });
+  if (next >= EDITOR_FONT_MIN && next <= EDITOR_FONT_MAX) settings.patchEditor({ editorFontSize: next });
   sizeHint.value = true;
   clearTimeout(hintTimer);
   hintTimer = window.setTimeout(() => (sizeHint.value = false), 1000);

@@ -136,23 +136,6 @@ export function summaryMessages(title: string, note: string): ChatMessage[] {
   ];
 }
 
-export function structureMessages(note: string): ChatMessage[] {
-  return [
-    { role: "system", content: SYSTEM },
-    {
-      role: "user",
-      content: [
-        "请整理下面这篇 Markdown 笔记的结构：可以调整标题层级、拆分或合并段落、把并列的内容改成列表。必须遵守：",
-        "1. 不增删任何观点和信息，不改变句子的意思；",
-        "2. [[双向链接]]、图片、附件链接和代码块必须原样保留，一个字符都不能改；",
-        "3. 只输出整理后的完整 Markdown。",
-        "",
-        `<note>\n${note}\n</note>`,
-      ].join("\n"),
-    },
-  ];
-}
-
 export function commitMessages(files: string[], diff: string, truncated: boolean): ChatMessage[] {
   const note = truncated ? "\n（改动较多，下面只包含每个文件的部分差异）" : "";
   return [

@@ -42,8 +42,8 @@ export const useAiStore = defineStore("ai", () => {
     return false;
   }
 
-  /** 流式请求；onText 收到目前为止的全文。不指定模型时用默认模型 */
-  function run(messages: ChatMessage[], onText: (full: string) => void, model: AiModelEntry | null = settings.defaultModel): AiRun {
+  /** 流式请求；onText 收到目前为止的全文。不指定模型时用默认模型。extra 并进请求体（整理结构用来关闭思考） */
+  function run(messages: ChatMessage[], onText: (full: string) => void, model: AiModelEntry | null = settings.defaultModel, extra: Record<string, unknown> | null = null): AiRun {
     if (!model) return { done: Promise.reject(new Error("还没有添加 AI 模型，请在 设置 → AI 里添加")), cancel: () => {} };
     const id = `ai-${Date.now()}-${++seq}`;
     let cancelled = false;
@@ -55,7 +55,7 @@ export const useAiStore = defineStore("ai", () => {
       onText(text);
     };
     const done = api
-      .aiChat(id, model.baseUrl, model.name, messages, channel)
+      .aiChat(id, model.baseUrl, model.name, messages, channel, extra)
       .then(
         () => {
           if (cancelled) throw new AiCancelled();

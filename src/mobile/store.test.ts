@@ -32,6 +32,7 @@ vi.mock("./prefs", async (importOriginal) => ({
   savePrefs: async (p: MobilePrefs) => void m.saved.push(JSON.parse(JSON.stringify(p))),
 }));
 
+import { normalizeReadSize } from "./prefs";
 import { useMobile } from "./store";
 
 const vault = (id: string): VaultConfig => ({ id, name: id, url: "https://dav.example.com", remoteDir: "/", username: "me" });
@@ -43,7 +44,7 @@ beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
   m.vaults = [vault("a"), vault("b")];
-  m.prefs = { current: "a", meta: { a: { lastSyncMs: 1, files: 1 }, b: { lastSyncMs: 1, files: 1 } }, reader: { theme: "light", size: "medium" }, recent: {} };
+  m.prefs = { current: "a", meta: { a: { lastSyncMs: 1, files: 1 }, b: { lastSyncMs: 1, files: 1 } }, reader: { theme: "light", size: 16 }, recent: {} };
   document.documentElement.className = "";
   m.saved = [];
   m.tree = [note("周报.md"), note("日记.md")];
@@ -127,12 +128,12 @@ describe("切换笔记库", () => {
 
 describe("阅读设置", () => {
   it("打开时套用上次的主题和字号", async () => {
-    m.prefs.reader = { theme: "paper", size: "large" };
+    m.prefs.reader = { theme: "paper", size: "large" as unknown as number };
     const s = useMobile();
     await s.init();
     expect(document.documentElement.classList.contains("paper")).toBe(true);
     expect(document.documentElement.style.getPropertyValue("--read-size")).toBe("18px");
-    expect(s.reader).toEqual({ theme: "paper", size: "large" });
+    expect(s.reader).toEqual({ theme: "paper", size: 18 });
   });
 
   it("换主题时去掉旧主题，浅色不加类名，并记住选择", async () => {
@@ -140,10 +141,20 @@ describe("阅读设置", () => {
     await s.init();
     await s.setReader({ theme: "night" });
     expect(document.documentElement.classList.contains("night")).toBe(true);
-    await s.setReader({ theme: "light", size: "xlarge" });
+    await s.setReader({ theme: "light", size: 28 });
     expect([...document.documentElement.classList].filter((c) => ["paper", "green", "night", "black"].includes(c))).toEqual([]);
-    expect(document.documentElement.style.getPropertyValue("--read-size")).toBe("20px");
-    expect(lastSaved()?.reader).toEqual({ theme: "light", size: "xlarge" });
+    expect(document.documentElement.style.getPropertyValue("--read-size")).toBe("28px");
+    expect(lastSaved()?.reader).toEqual({ theme: "light", size: 28 });
+  });
+
+  it("字号按像素保存，旧的四档和超出范围的数字会换算到 10–32", () => {
+    expect(normalizeReadSize("small")).toBe(14);
+    expect(normalizeReadSize("medium")).toBe(16);
+    expect(normalizeReadSize("large")).toBe(18);
+    expect(normalizeReadSize("xlarge")).toBe(20);
+    expect(normalizeReadSize(9)).toBe(10);
+    expect(normalizeReadSize(40)).toBe(32);
+    expect(normalizeReadSize("nope")).toBe(16);
   });
 });
 

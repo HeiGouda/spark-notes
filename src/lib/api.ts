@@ -221,8 +221,9 @@ export const api = {
   aiMigrateKey: (baseUrl: string) => invoke<boolean>("ai_migrate_key", { baseUrl }),
   /** key：添加模型时输入、还没保存的 Key；不传时用这个地址保存的 */
   aiTest: (baseUrl: string, model: string, key?: string) => invoke<number>("ai_test", { baseUrl, model, key: key || null }),
-  aiChat: (id: string, baseUrl: string, model: string, messages: ChatMessage[], onEvent: Channel<AiEvent>) =>
-    invoke<void>("ai_chat", { id, baseUrl, model, messages, onEvent }),
+  /** extra 并进请求体。整理结构用来关闭思考；不传时为 null */
+  aiChat: (id: string, baseUrl: string, model: string, messages: ChatMessage[], onEvent: Channel<AiEvent>, extra?: Record<string, unknown> | null) =>
+    invoke<void>("ai_chat", { id, baseUrl, model, messages, onEvent, extra: extra ?? null }),
   aiCancel: (id: string) => invoke<void>("ai_cancel", { id }),
   aiListModels: (baseUrl: string, key?: string) => invoke<ProviderModel[]>("ai_list_models", { baseUrl, key: key || null }),
   chatList: () => invoke<ChatSummary[]>("chat_list"),

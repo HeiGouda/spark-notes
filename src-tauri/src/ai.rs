@@ -284,11 +284,26 @@ pub fn parse_sse_line(line: &str) -> SseLine {
     }
 }
 
+/// 拼请求体。extra 里的字段一并带上（整理结构用来关闭思考）；model、messages、stream 不被覆盖
+fn request_body(model: &str, messages: &[ChatMessage], extra: &Value) -> Value {
+    let mut body = json!({ "model": model.trim(), "messages": messages, "stream": true });
+    if let Some(map) = extra.as_object() {
+        for (k, v) in map {
+            if k == "model" || k == "messages" || k == "stream" {
+                continue;
+            }
+            body[k] = v.clone();
+        }
+    }
+    body
+}
+
 /// 流式对话：每收到一段文字调用一次 on_delta；取消后立即返回 Ok
 pub fn chat_stream(
     base_url: &str,
     model: &str,
     messages: &[ChatMessage],
+    extra: &Value,
     cancel: &AtomicBool,
     mut on_delta: impl FnMut(String) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -296,7 +311,7 @@ pub fn chat_stream(
     if model.trim().is_empty() {
         return Err("请填写模型名".into());
     }
-    let body = json!({ "model": model.trim(), "messages": messages, "stream": true });
+    let body = request_body(model, messages, extra);
     let Some(resp) = send(&url, load_key(base_url)?.as_deref(), &body, cancel)? else { return Ok(()) };
     let streaming = resp.content_type().contains("event-stream");
     if !streaming {
@@ -441,12 +456,21 @@ mod tests {
     }
 
     #[test]
+    fn keeps_model_and_stream_when_merging_extra() {
+        let body = request_body("m", &[], &json!({ "thinking": { "type": "disabled" }, "stream": false, "model": "x" }));
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["model"], "m");
+        assert!(request_body("m", &[], &json!(null)).get("thinking").is_none());
+    }
+
+    #[test]
     fn streams_deltas_and_retries_rate_limit_once() {
         let limited = json_response("429 Too Many Requests", "{}");
         let base = serve(vec![limited, sse_response(&["冲突", "时两份", "都保留"])]);
         let msgs = vec![ChatMessage { role: "user".into(), content: json!("hi") }];
         let mut got = String::new();
-        chat_stream(&base, "m", &msgs, &AtomicBool::new(false), |t| {
+        chat_stream(&base, "m", &msgs, &json!(null), &AtomicBool::new(false), |t| {
             got.push_str(&t);
             Ok(())
         })
@@ -458,7 +482,7 @@ mod tests {
     fn reports_auth_failure_without_retry() {
         let denied = json_response("401 Unauthorized", r#"{"error":{"message":"Invalid API key"}}"#);
         let base = serve(vec![denied]);
-        let err = chat_stream(&base, "m", &[], &AtomicBool::new(false), |_| Ok(())).unwrap_err();
+        let err = chat_stream(&base, "m", &[], &json!(null), &AtomicBool::new(false), |_| Ok(())).unwrap_err();
         assert_eq!(err, "认证失败，请检查 API Key：Invalid API key");
     }
 }

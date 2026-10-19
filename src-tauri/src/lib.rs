@@ -534,10 +534,12 @@ async fn ai_chat(
     model: String,
     messages: Vec<ai::ChatMessage>,
     on_event: tauri::ipc::Channel<ai::AiEvent>,
+    extra: Option<serde_json::Value>,
 ) -> Result<(), String> {
     let flag = app.state::<ai::AiState>().register(&id);
+    let extra = extra.unwrap_or(serde_json::Value::Null);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        ai::chat_stream(&base_url, &model, &messages, &flag, |text| {
+        ai::chat_stream(&base_url, &model, &messages, &extra, &flag, |text| {
             on_event.send(ai::AiEvent::Delta { text }).map_err(|e| format!("界面已关闭：{e}"))
         })
     })

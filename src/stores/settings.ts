@@ -37,6 +37,11 @@ export const DEFAULT_VAULT_UI: VaultUiState = { tabs: [], active: null, expanded
 /** 正文宽度：固定像素，或铺满编辑区 */
 export type EditorWidthMode = "fixed" | "fill";
 
+/** 正文字号。标题按这个字号的比例一起变大 */
+export const EDITOR_FONT_MIN = 10;
+export const EDITOR_FONT_MAX = 32;
+export const EDITOR_FONT_DEFAULT = 15;
+
 /** 应用级设置（每台电脑各自一份，不随笔记库同步） */
 export interface AppSettings {
   theme: Theme;
@@ -104,7 +109,7 @@ const DEFAULTS: AppSettings = {
   openLastVault: true,
   restoreTabs: true,
   zoom: 100,
-  editorFontSize: 15,
+  editorFontSize: EDITOR_FONT_DEFAULT,
   editorLineHeight: 1.78,
   editorMaxWidth: 780,
   editorWidthMode: "fixed",
@@ -206,7 +211,7 @@ export const useSettingsStore = defineStore("settings", () => {
     openLastVault.value = s.openLastVault !== false;
     restoreTabs.value = s.restoreTabs !== false;
     zoom.value = clampNum(s.zoom, 80, 160, 100);
-    editorFontSize.value = clampNum(s.editorFontSize, 13, 24, 15);
+    editorFontSize.value = clampNum(s.editorFontSize, EDITOR_FONT_MIN, EDITOR_FONT_MAX, EDITOR_FONT_DEFAULT);
     editorLineHeight.value = clampNum(s.editorLineHeight, 1.4, 2.2, 1.78);
     editorMaxWidth.value = clampNum(s.editorMaxWidth, 560, 1200, 780);
     editorWidthMode.value = s.editorWidthMode === "fill" ? "fill" : "fixed";
@@ -400,7 +405,7 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   function patchEditor(patch: Partial<Pick<AppSettings, "editorFontSize" | "editorLineHeight" | "editorMaxWidth" | "editorWidthMode" | "wheelFontSize" | "codeLineNumbers" | "spellcheck" | "editorFont">>) {
-    if (patch.editorFontSize !== undefined) editorFontSize.value = clampNum(patch.editorFontSize, 13, 24, 15);
+    if (patch.editorFontSize !== undefined) editorFontSize.value = clampNum(patch.editorFontSize, EDITOR_FONT_MIN, EDITOR_FONT_MAX, EDITOR_FONT_DEFAULT);
     if (patch.editorLineHeight !== undefined) editorLineHeight.value = clampNum(patch.editorLineHeight, 1.4, 2.2, 1.78);
     if (patch.editorMaxWidth !== undefined) editorMaxWidth.value = clampNum(patch.editorMaxWidth, 560, 1200, 780);
     if (patch.editorWidthMode !== undefined) editorWidthMode.value = patch.editorWidthMode;

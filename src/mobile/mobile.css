@@ -25,6 +25,8 @@ ul { list-style: none; }
 .page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .top { flex: none; height: 54px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 4px; border-bottom: 1px solid var(--line); }
 .top h1 { flex: 1; min-width: 0; font: 600 17px/1.25 var(--f-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+.top.read-top { height: auto; min-height: 54px; }
+.top.read-top h1 { font-size: calc(var(--read-size, 16px) * 17 / 16); }
 .top h1 small { display: block; font: 400 11px var(--f-ui); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .top.pad h1 { padding-left: 14px; }
 .ib { width: 42px; height: 42px; border-radius: 21px; display: grid; place-items: center; flex: none; }
@@ -289,6 +291,8 @@ mark { background: var(--hl); color: inherit; font-weight: 600; border-radius: 2
 .seg button { flex: 1; height: 36px; font-size: 13px; border-left: 1px solid var(--line); text-align: center; }
 .seg button:first-child { border-left: 0; }
 .seg button.on { background: var(--accent); color: var(--paper); font-weight: 600; }
+.size-seg input { flex: 1; min-width: 0; height: 36px; border: 0; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: transparent; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.size-seg button:disabled { opacity: .35; }
 .ib:disabled { opacity: .35; }
 
 /* 阅读页：正文元素的配色与桌面编辑器一致 */

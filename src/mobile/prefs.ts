@@ -7,14 +7,33 @@ export interface VaultMeta {
   files: number;
 }
 
-export type FontSize = "small" | "medium" | "large" | "xlarge";
+/** 笔记阅读字号（像素）。以前的小 / 中 / 大 / 特大按 14 / 16 / 18 / 20 换算 */
+export const READ_FONT_MIN = 10;
+export const READ_FONT_MAX = 32;
+export const READ_FONT_DEFAULT = 16;
+
+const LEGACY_READ_SIZE: Record<string, number> = { small: 14, medium: 16, large: 18, xlarge: 20 };
+
+export function normalizeReadSize(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) return clampReadSize(Math.round(raw));
+  if (typeof raw === "string") {
+    if (raw in LEGACY_READ_SIZE) return LEGACY_READ_SIZE[raw];
+    const n = Number(raw);
+    if (Number.isFinite(n)) return clampReadSize(Math.round(n));
+  }
+  return READ_FONT_DEFAULT;
+}
+
+function clampReadSize(n: number): number {
+  return Math.min(READ_FONT_MAX, Math.max(READ_FONT_MIN, n));
+}
 
 export interface ReaderPrefs {
   theme: Theme;
-  size: FontSize;
+  size: number;
 }
 
-export const DEFAULT_READER: ReaderPrefs = { theme: "light", size: "medium" };
+export const DEFAULT_READER: ReaderPrefs = { theme: "light", size: READ_FONT_DEFAULT };
 
 export interface RecentOpen {
   path: string;
@@ -36,12 +55,10 @@ async function open(): Promise<Store> {
   return store;
 }
 
-const SIZES: readonly FontSize[] = ["small", "medium", "large", "xlarge"];
-
 function readerPrefs(raw: Partial<ReaderPrefs> | undefined): ReaderPrefs {
   return {
     theme: isTheme(raw?.theme) ? raw.theme : DEFAULT_READER.theme,
-    size: raw?.size && SIZES.includes(raw.size) ? raw.size : DEFAULT_READER.size,
+    size: normalizeReadSize(raw?.size),
   };
 }
 

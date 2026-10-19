@@ -9,7 +9,7 @@ import type { SyncDirection } from "../lib/api";
 import { firstStep, serializeSyncConfig, useWebdavStore, type SyncMode } from "../stores/webdav";
 import { useGitStore } from "../stores/git";
 import { useNoticeStore } from "../stores/notice";
-import { useSettingsStore, type EditorWidthMode } from "../stores/settings";
+import { EDITOR_FONT_MAX, EDITOR_FONT_MIN, useSettingsStore, type EditorWidthMode } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
 import { NEED_VAULT_FOR_SYNC, useVaultStore } from "../stores/vault";
 import { TIDY_RULES } from "../editor/tidy";
@@ -325,7 +325,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             </div>
             <label class="git-check"><input type="checkbox" :checked="settings.codeLineNumbers" @change="settings.patchEditor({ codeLineNumbers: ($event.target as HTMLInputElement).checked })" />代码块显示行号</label>
             <label class="git-check"><input type="checkbox" :checked="settings.spellcheck" @change="settings.patchEditor({ spellcheck: ($event.target as HTMLInputElement).checked })" />拼写检查</label>
-            <p class="git-hint">字号 13–24，行高 1.4–2.2，宽度 560–1200。超出范围时会改回默认值。自适应时正文铺满编辑区。</p>
+            <p class="git-hint">字号 {{ EDITOR_FONT_MIN }}–{{ EDITOR_FONT_MAX }}，行高 1.4–2.2，宽度 560–1200。超出范围时会改回默认值。自适应时正文铺满编辑区。笔记标题和正文里的标题随字号一起变大。</p>
             <div class="git-sec">一键整理（{{ tidyKey }}）</div>
             <p class="git-hint">有选中文字时只整理选中部分。代码、链接地址和 Front Matter 不会改动，整理后可以撤销。</p>
             <label v-for="r in TIDY_RULES" :key="r.id" class="git-check">

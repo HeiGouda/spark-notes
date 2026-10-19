@@ -72,6 +72,8 @@ export function readerCss(o: { palette: ReaderPalette; size: number; leading: ke
     `body { font-size: ${o.size}px !important; line-height: ${LEADING[o.leading]} !important; }`,
     `${text} { line-height: ${LEADING[o.leading]} !important; color: inherit !important; background-color: transparent !important; }`,
     `p, li, blockquote { font-size: 1em !important; }`,
+    // 书里常把标题写成固定像素，只放大正文时标题不动。按正文字号的倍数压过去，和原生排版一致
+    `h1 { font-size: 1.5em !important; } h2 { font-size: 1.35em !important; } h3 { font-size: 1.22em !important; } h4 { font-size: 1.12em !important; } h5, h6 { font-size: 1.05em !important; }`,
     // 左对齐时一行放不满的那点空隙全落在右边，右边距就比左边宽。不加 !important，书里用 class 写的居中、右对齐照旧
     `p, li, blockquote, dd { text-align: justify; }`,
     family ? `body, ${text} { font-family: ${family} !important; }` : "",
