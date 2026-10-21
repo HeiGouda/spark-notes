@@ -52,6 +52,8 @@ export interface AppSettings {
   sidebarVisible: boolean;
   toolbarVisible: boolean;
   statusbarVisible: boolean;
+  /** 一键隐藏后的背景透明度，0 为不透明，100 为完全透明 */
+  hideTransparency: number;
   vaults: Record<string, VaultUiState>;
   /** 自定义快捷键：命令 id → 快捷键，null 表示设为“无” */
   keybindings: Record<string, string | null>;
@@ -102,6 +104,7 @@ const DEFAULTS: AppSettings = {
   sidebarVisible: true,
   toolbarVisible: true,
   statusbarVisible: true,
+  hideTransparency: 0,
   vaults: {},
   keybindings: {},
   toolbarHidden: DEFAULT_TOOLBAR_HIDDEN,
@@ -174,6 +177,7 @@ export const useSettingsStore = defineStore("settings", () => {
   const sidebarVisible = ref(DEFAULTS.sidebarVisible);
   const toolbarVisible = ref(DEFAULTS.toolbarVisible);
   const statusbarVisible = ref(DEFAULTS.statusbarVisible);
+  const hideTransparency = ref(DEFAULTS.hideTransparency);
   const vaults = ref<Record<string, VaultUiState>>({});
   const toolbarHidden = ref<string[]>([...DEFAULT_TOOLBAR_HIDDEN]);
   const recentCommands = ref<string[]>([]);
@@ -204,6 +208,7 @@ export const useSettingsStore = defineStore("settings", () => {
     sidebarVisible.value = s.sidebarVisible;
     toolbarVisible.value = s.toolbarVisible;
     statusbarVisible.value = s.statusbarVisible;
+    hideTransparency.value = clampNum(s.hideTransparency, 0, 100, 0);
     vaults.value = typeof s.vaults === "object" && s.vaults ? s.vaults : {};
     shortcutOverrides.value = typeof s.keybindings === "object" && s.keybindings ? { ...s.keybindings } : {};
     toolbarHidden.value = Array.isArray(s.toolbarHidden) ? [...s.toolbarHidden] : [...DEFAULT_TOOLBAR_HIDDEN];
@@ -388,6 +393,11 @@ export const useSettingsStore = defineStore("settings", () => {
     void save("statusbarVisible", statusbarVisible.value);
   }
 
+  function setHideTransparency(n: number) {
+    hideTransparency.value = clampNum(n, 0, 100, 0);
+    void save("hideTransparency", hideTransparency.value);
+  }
+
   function setOpenLastVault(on: boolean) {
     openLastVault.value = on;
     void save("openLastVault", on);
@@ -467,11 +477,11 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   return {
-    theme, lastLightTheme, lastDarkTheme, toggleThemeTarget, lastVault, sidebarVisible, toolbarVisible, statusbarVisible, vaults, toolbarHidden, recentCommands,
+    theme, lastLightTheme, lastDarkTheme, toggleThemeTarget, lastVault, sidebarVisible, toolbarVisible, statusbarVisible, hideTransparency, vaults, toolbarHidden, recentCommands,
     openLastVault, restoreTabs, zoom, editorFontSize, editorLineHeight, editorMaxWidth, editorWidthMode, wheelFontSize, codeLineNumbers, spellcheck, editorFont, vaultList, tidyRules, aiModels, aiDefaultModel, defaultModel,
     setShortcut, resetShortcut, resetAllShortcuts, replaceShortcuts,
     toggleToolbarButton, resetToolbarButtons, pushRecentCommand,
-    hydrate, vaultUi, patchVaultUi, flushVaultUi, diagramView, patchDiagramView, setTheme, toggleDarkTheme, setLastVault, toggleSidebar, toggleToolbar, toggleStatusbar,
+    hydrate, vaultUi, patchVaultUi, flushVaultUi, diagramView, patchDiagramView, setTheme, toggleDarkTheme, setLastVault, toggleSidebar, toggleToolbar, toggleStatusbar, setHideTransparency,
     setOpenLastVault, setRestoreTabs, setZoom, patchEditor, rememberVault, forgetVault, setTidyRule, upsertAiModel, removeAiModel, setAiDefaultModel, findModel, contextOf,
   };
 });

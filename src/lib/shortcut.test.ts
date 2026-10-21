@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { eventToShortcut, matchShortcut, normalizeShortcut, shortcutProblem } from "./shortcut";
+import { eventToShortcut, matchShortcut, normalizeShortcut, shortcutProblem, toGlobalAccelerator } from "./shortcut";
 
 vi.mock("./platform", () => ({ isMac: false }));
 
@@ -14,6 +14,14 @@ describe("normalizeShortcut", () => {
     ["Ctrl+\\", "Ctrl+\\"],
     ["Alt+←", "Alt+←"],
   ])("%s → %s", (a, b) => expect(normalizeShortcut(a)).toBe(b));
+});
+
+describe("toGlobalAccelerator", () => {
+  it("Ctrl 写成 CommandOrControl，方向键写成 Arrow", () => {
+    expect(toGlobalAccelerator("Ctrl+`")).toBe("CommandOrControl+`");
+    expect(toGlobalAccelerator("alt+←")).toBe("Alt+ArrowLeft");
+    expect(toGlobalAccelerator("Ctrl+Alt+Shift+H")).toBe("CommandOrControl+Alt+Shift+H");
+  });
 });
 
 describe("matchShortcut", () => {

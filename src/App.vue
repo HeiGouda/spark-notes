@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import IconSprite from "./components/IconSprite.vue";
@@ -13,6 +14,7 @@ import StatusBar from "./components/StatusBar.vue";
 import SheetBar from "./components/SheetBar.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import { dispatchShortcut, runCommand } from "./lib/commands";
+import { isMac } from "./lib/platform";
 import { useSettingsStore } from "./stores/settings";
 import { useTabsStore } from "./stores/tabs";
 import { useBookStore } from "./stores/book";
@@ -42,6 +44,24 @@ const settings = useSettingsStore();
 const tabs = useTabsStore();
 const book = useBookStore();
 const ui = useUiStore();
+/** 与 tauri.conf.json 里的最小窗口一致；一键隐藏时取消这个限制 */
+const WINDOW_MIN = new LogicalSize(720, 480);
+
+watch(
+  () => ui.chromeHidden,
+  (hidden) => {
+    const win = getCurrentWindow();
+    const frame = hidden
+      ? Promise.all([win.setShadow(false), win.setMinSize(null)])
+      : Promise.all([win.setShadow(true), win.setMinSize(WINDOW_MIN)]);
+    frame.catch((e) => useNoticeStore().report("调整窗口失败", e));
+  },
+);
+watch(
+  () => (ui.chromeHidden ? (100 - settings.hideTransparency) / 100 : 1),
+  (alpha) => document.documentElement.style.setProperty("--hide-alpha", String(alpha)),
+  { immediate: true },
+);
 const chatShown = computed(() => ui.chatOpen && ui.mainView === "chat");
 const diagramShown = computed(() => !!tabs.active && tabs.active.kind !== "note");
 
@@ -138,14 +158,15 @@ onBeforeUnmount(() => {
 
 <template>
   <IconSprite />
-  <div class="app">
-    <TitleBar />
+  <div class="app" :class="{ 'is-chrome-hidden': ui.chromeHidden, 'is-mac': isMac }">
+    <div v-if="ui.chromeHidden" class="chrome-drag" data-tauri-drag-region />
+    <TitleBar v-if="!ui.chromeHidden" />
     <div class="body">
-      <Sidebar v-if="settings.sidebarVisible" />
+      <Sidebar v-if="settings.sidebarVisible && !ui.chromeHidden" />
       <main class="main">
-        <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown" />
+        <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown && !ui.chromeHidden" />
         <DiagramView v-if="tabs.active && diagramShown" v-show="!chatShown" :key="tabs.active.path" :tab="tabs.active" />
-        <!-- 切到 AI 对话、或切到别的笔记时，编辑器只隐藏不销毁，留下光标和阅读位置 -->
+        <!-- 切到 AI 对话或别的笔记时，编辑器只隐藏不销毁，留下光标和阅读位置 -->
         <NoteEditor v-for="tab in shownNotes" v-show="tab.path === tabs.activePath && !chatShown" :key="tab.path" :tab="tab" />
         <div v-if="!tabs.active && !chatShown" class="main-empty">在左侧选择一篇笔记</div>
         <FindBar v-if="tabs.active && !chatShown" />
@@ -153,7 +174,7 @@ onBeforeUnmount(() => {
         <ChatView v-if="ui.chatOpen" v-show="chatShown" />
       </main>
     </div>
-    <StatusBar v-if="settings.statusbarVisible" />
+    <StatusBar v-if="settings.statusbarVisible && !ui.chromeHidden" />
   </div>
   <ContextMenu />
   <CommandPalette />

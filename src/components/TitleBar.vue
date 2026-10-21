@@ -72,6 +72,8 @@ const MENU: MenuEntry[] = [
       { kind: "item", label: "显示侧栏", command: "view.toggleSidebar", checked: () => settings.sidebarVisible },
       { kind: "item", label: "显示格式工具栏", command: "view.toggleToolbar", checked: () => settings.toolbarVisible },
       { kind: "item", label: "显示状态栏", command: "view.toggleStatusbar", checked: () => settings.statusbarVisible },
+      { kind: "item", label: "一键隐藏", command: "view.hideChrome" },
+      { kind: "item", label: "老板键", command: "app.boss" },
       { kind: "item", label: "正文自适应宽度", command: "view.toggleDocWidth", checked: () => settings.editorWidthMode === "fill" },
       { kind: "sep" },
       {

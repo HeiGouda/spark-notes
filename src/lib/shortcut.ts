@@ -92,6 +92,10 @@ export const MAC_DEFAULT_SHORTCUTS: Record<string, string> = {
   "nav.forward": "Ctrl+]",
   "diagram.summary": "Ctrl+Alt+]",
   "format.quote": "Ctrl+Alt+Q",
+  // Cmd+Option+H 是系统的“隐藏其他”
+  "view.hideChrome": "Ctrl+Alt+Shift+H",
+  // Cmd+` 是系统的“切换同一应用的窗口”
+  "app.boss": "Ctrl+Alt+`",
 };
 
 /** 校验能否作为快捷键；不能时返回原因。图的编辑区不输入文字，单个按键也可以 */
@@ -106,6 +110,17 @@ export function shortcutProblem(spec: string, scope?: string): string | null {
     return isMac ? "快捷键需要包含 Cmd 或 Option（F1–F12 与 Tab 除外）" : "快捷键需要包含 Ctrl 或 Alt（F1–F12 与 Tab 除外）";
   }
   return null;
+}
+
+const GLOBAL_KEYS: Record<string, string> = {
+  "←": "ArrowLeft", "→": "ArrowRight", "↑": "ArrowUp", "↓": "ArrowDown",
+};
+
+/** 全局快捷键插件的写法。Ctrl 在 macOS 上是 Command，和窗口内快捷键一致。 */
+export function toGlobalAccelerator(spec: string): string {
+  const p = parse(normalizeShortcut(spec));
+  const key = GLOBAL_KEYS[p.key] ?? p.key;
+  return [p.ctrl && "CommandOrControl", p.alt && "Alt", p.shift && "Shift", key].filter(Boolean).join("+");
 }
 
 export function displayShortcut(spec: string | null | undefined): string {

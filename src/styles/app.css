@@ -1,12 +1,26 @@
 /* 结构样式移植自 prototype/index.html（风格 A） */
 * { box-sizing: border-box; margin: 0; padding: 0 }
-html, body, #app { height: 100% }
-html { background: var(--chrome) }
+html, body, #app { height: 100%; background: transparent }
 body { font-family: var(--f-ui); -webkit-font-smoothing: antialiased; overflow: hidden }
 button { font: inherit; color: inherit }
 ul { list-style: none }
 
-.app { height: 100%; display: flex; flex-direction: column; background: var(--chrome); color: var(--ink) }
+.app { position: relative; height: 100%; display: flex; flex-direction: column; background: var(--chrome); color: var(--ink) }
+.chrome-drag { position: absolute; z-index: 30; top: 0; left: 0; right: 0; height: 8px; }
+.app.is-chrome-hidden,
+.app.is-chrome-hidden .main,
+.app.is-chrome-hidden .diagram-view,
+.app.is-chrome-hidden .diagram-canvas,
+.app.is-chrome-hidden .diagram-editor,
+.app.is-chrome-hidden .chat {
+  background-color: color-mix(in srgb, var(--paper) calc(var(--hide-alpha, 1) * 100%), transparent);
+}
+.app.is-chrome-hidden .sheetbar {
+  background-color: color-mix(in srgb, var(--chrome) calc(var(--hide-alpha, 1) * 100%), transparent);
+}
+.app.is-chrome-hidden.is-mac { padding-top: var(--tb-h); }
+.app.is-chrome-hidden.is-mac .chrome-drag { height: var(--tb-h); }
+.app.is-chrome-hidden .diagram-bar { display: none }
 .ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
 .ico-sm { width: 14px; height: 14px }
 .btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border: 0; background: transparent; color: var(--ink-2); border-radius: var(--r-btn); cursor: pointer }
@@ -382,6 +396,7 @@ ul { list-style: none }
 .aim-ctx { width: 220px }
 .git-row { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2) }
 .git-num { width: 64px; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper); color: var(--ink); font: 12.5px var(--f-ui); outline: none }
+.git-range { width: 140px; accent-color: var(--accent); }
 .git-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px }
 
 .keys-embed { display: flex; min-height: 0; flex: 1; }

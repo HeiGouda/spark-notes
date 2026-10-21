@@ -694,6 +694,9 @@ pub fn run() {
         .manage(IndexState::default())
         .manage(watch::WatchState::default())
         .manage(ai::AiState::default());
+    // 插件在安卓上是空实现，老板键只给桌面
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(secret_android::init());
     #[cfg(target_os = "macos")]

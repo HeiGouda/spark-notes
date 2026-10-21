@@ -13,6 +13,7 @@ import { applyTheme, loadSettings, useSettingsStore } from "./stores/settings";
 import { useVaultStore } from "./stores/vault";
 import { useNoticeStore } from "./stores/notice";
 import { registerAppCommands } from "./appCommands";
+import { installBossKey } from "./lib/bossKey";
 import { installGit, installSessionPersistence, installVaultEvents } from "./session";
 
 async function bootstrap() {
@@ -29,6 +30,7 @@ async function bootstrap() {
   // 窗口默认隐藏（tauri.conf.json visible:false），主题应用后再显示，避免启动闪白
   applyTheme(settings.theme);
   registerAppCommands();
+  installBossKey();
   installSessionPersistence();
   installGit();
   await installVaultEvents();

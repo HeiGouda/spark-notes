@@ -27,6 +27,14 @@ export const useUiStore = defineStore("ui", () => {
   const guideOpen = ref(false);
   /** 快捷键弹窗正在录入组合键：此时全局快捷键不生效 */
   const recording = ref(false);
+  /**
+   * 一键隐藏：标题栏、侧栏、工具栏和状态栏一起收起。
+   * 不改写侧栏、工具栏、状态栏各自的开关，再按一次恢复。
+   */
+  const chromeHidden = ref(false);
+  function toggleChrome() {
+    chromeHidden.value = !chromeHidden.value;
+  }
   /** “AI 对话”标签页是否打开，以及右侧显示笔记还是对话（需求文档 5.17） */
   const chatOpen = ref(false);
   const mainView = ref<"note" | "chat">("note");
@@ -72,6 +80,7 @@ export const useUiStore = defineStore("ui", () => {
   return {
     view, query, focusSearch, search,
     palette, findOpen, findReplace, findFocus, findSeed, openFind, closeFind, linkOpen, keysOpen, recording,
+    chromeHidden, toggleChrome,
     settingsOpen, settingsSection, historyOpen, trashOpen, vaultOpen, guideOpen,
     chatOpen, mainView, openChat, showNotes, closeChat,
   };

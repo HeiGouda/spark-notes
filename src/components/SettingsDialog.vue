@@ -298,6 +298,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <label class="git-check"><input type="checkbox" :checked="settings.sidebarVisible" @change="settings.toggleSidebar()" />显示侧栏</label>
             <label class="git-check"><input type="checkbox" :checked="settings.toolbarVisible" @change="settings.toggleToolbar()" />显示格式工具栏</label>
             <label class="git-check"><input type="checkbox" :checked="settings.statusbarVisible" @change="settings.toggleStatusbar()" />显示状态栏</label>
+            <div class="git-row">一键隐藏的背景透明度
+              <input class="git-range" type="range" min="0" max="100" :value="settings.hideTransparency" @input="settings.setHideTransparency(Number(($event.target as HTMLInputElement).value))" />
+              {{ settings.hideTransparency }}%
+            </div>
+            <p class="git-hint">0% 为不透明，100% 为完全透明。只在一键隐藏后让背景变淡，文字保持清晰。这时窗口没有阴影，也可以缩到任意大小。</p>
             <div class="git-row">界面缩放
               <select class="set-select" :value="settings.zoom" @change="settings.setZoom(Number(($event.target as HTMLSelectElement).value))">
                 <option v-for="n in [80, 90, 100, 110, 125, 150]" :key="n" :value="n">{{ n }}%</option>

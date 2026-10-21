@@ -18,6 +18,7 @@ import { selectionText } from "./editor/find";
 import { describeTidy, tidyTransaction } from "./editor/tidy";
 import { editorViewCtx } from "@milkdown/kit/core";
 import { displayShortcut } from "./lib/shortcut";
+import { toggleBoss } from "./lib/bossKey";
 import { openAiBlock } from "./editor/aiBlock";
 import { readMarkdown } from "./editor/createEditor";
 import { countWords } from "./lib/wordcount";
@@ -295,6 +296,19 @@ export function registerAppCommands(): void {
     { id: "view.toggleSidebar", title: "显示/隐藏侧栏", category: "视图", defaultShortcut: "Ctrl+Shift+B", run: () => settings.toggleSidebar() },
     { id: "view.toggleToolbar", title: "显示/隐藏格式工具栏", category: "视图", defaultShortcut: null, run: () => settings.toggleToolbar() },
     { id: "view.toggleStatusbar", title: "显示/隐藏状态栏", category: "视图", defaultShortcut: null, run: () => settings.toggleStatusbar() },
+    {
+      id: "view.hideChrome",
+      title: "一键隐藏",
+      category: "视图",
+      defaultShortcut: "Ctrl+Alt+H",
+      run: () => {
+        ui.toggleChrome();
+        if (!ui.chromeHidden) return;
+        const key = displayShortcut(shortcutOf("view.hideChrome"));
+        useNoticeStore().inform(key ? `界面已隐藏，再按 ${key} 恢复` : "界面已隐藏，在命令面板里再次执行“一键隐藏”可恢复");
+      },
+    },
+    { id: "app.boss", title: "老板键", category: "视图", defaultShortcut: "Ctrl+`", run: () => toggleBoss() },
     { id: "view.toggleNight", title: "切换深浅主题", category: "视图", defaultShortcut: null, run: () => settings.toggleDarkTheme() },
     {
       id: "view.toggleDocWidth", title: "切换正文宽度（固定 / 自适应）", category: "视图", defaultShortcut: null,
