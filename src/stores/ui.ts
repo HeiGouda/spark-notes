@@ -25,6 +25,7 @@ export const useUiStore = defineStore("ui", () => {
   const trashOpen = ref(false);
   const vaultOpen = ref(false);
   const guideOpen = ref(false);
+  const shelfOpen = ref(false);
   /** 快捷键弹窗正在录入组合键：此时全局快捷键不生效 */
   const recording = ref(false);
   /**
@@ -81,7 +82,7 @@ export const useUiStore = defineStore("ui", () => {
     view, query, focusSearch, search,
     palette, findOpen, findReplace, findFocus, findSeed, openFind, closeFind, linkOpen, keysOpen, recording,
     chromeHidden, toggleChrome,
-    settingsOpen, settingsSection, historyOpen, trashOpen, vaultOpen, guideOpen,
+    settingsOpen, settingsSection, historyOpen, trashOpen, vaultOpen, guideOpen, shelfOpen,
     chatOpen, mainView, openChat, showNotes, closeChat,
   };
 });

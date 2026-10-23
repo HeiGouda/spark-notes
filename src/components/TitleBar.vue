@@ -16,6 +16,7 @@ import { NEED_VAULT_FOR_SYNC, useVaultStore } from "../stores/vault";
 import { useGitStore } from "../stores/git";
 import { useWebdavStore } from "../stores/webdav";
 import { useUiStore } from "../stores/ui";
+import { useReadingStore } from "../stores/reading";
 import { useContextMenuStore } from "../stores/contextMenu";
 import { THEMES, isDarkTheme, themeCommandId, themeName } from "../lib/themes";
 
@@ -26,6 +27,7 @@ const vault = useVaultStore();
 const git = useGitStore();
 const webdav = useWebdavStore();
 const ui = useUiStore();
+const reading = useReadingStore();
 const ctxMenu = useContextMenuStore();
 const win = getCurrentWindow();
 const menuOpen = ref(false);
@@ -70,6 +72,7 @@ const MENU: MenuEntry[] = [
   {
     kind: "sub", label: "视图", items: [
       { kind: "item", label: "显示侧栏", command: "view.toggleSidebar", checked: () => settings.sidebarVisible },
+      { kind: "item", label: "打开书架", command: "shelf.toggle", checked: () => ui.shelfOpen },
       { kind: "item", label: "显示格式工具栏", command: "view.toggleToolbar", checked: () => settings.toolbarVisible },
       { kind: "item", label: "显示状态栏", command: "view.toggleStatusbar", checked: () => settings.statusbarVisible },
       { kind: "item", label: "一键隐藏", command: "view.hideChrome" },
@@ -126,8 +129,14 @@ function openSyncSettings() {
   ui.settingsSection = "sync";
   ui.settingsOpen = true;
 }
-onMounted(() => document.addEventListener("mousedown", onDocDown, true));
-onBeforeUnmount(() => document.removeEventListener("mousedown", onDocDown, true));
+onMounted(() => {
+  document.addEventListener("mousedown", onDocDown, true);
+  document.addEventListener("keydown", onEsc, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("mousedown", onDocDown, true);
+  document.removeEventListener("keydown", onEsc, true);
+});
 
 function gitSyncActive() {
   return webdav.mode === "git" || (!webdav.configured && git.isRepo);
@@ -162,54 +171,65 @@ async function winAction(fn: () => Promise<void>) {
   }
 }
 
-/** 顶部标签页：同一个表格簿里打开的表合并成一项，其余一个文件一项 */
+/** 顶部标签页只排笔记。阅读是单独一页，不进这条。 */
 const items = computed(() => {
   const seen = new Set<string>();
-  const out: { key: string; tab: Tab; idx: number; book: boolean; name: string }[] = [];
+  const docs: { key: string; group: string; tab: Tab; idx: number; book: boolean; name: string }[] = [];
   tabs.tabs.forEach((tab, idx) => {
-    const key = tabs.groupKey(tab.path);
-    if (seen.has(key)) return;
-    seen.add(key);
-    const book = key !== tab.path;
-    out.push({ key, tab, idx, book, name: book ? bookName(key) : tab.name });
+    const group = tabs.groupKey(tab.path);
+    if (seen.has(group)) return;
+    seen.add(group);
+    const book = group !== tab.path;
+    docs.push({ key: `d:${group}`, group, tab, idx, book, name: book ? bookName(group) : tab.name });
   });
-  return out;
+  return docs;
 });
 
-function isActiveItem(key: string) {
-  return ui.mainView === "note" && !!tabs.activePath && tabs.groupKey(tabs.activePath) === key;
+const bare = computed(() => ui.shelfOpen || reading.showingBook);
+
+function isActiveItem(item: (typeof items.value)[number]) {
+  if (bare.value || ui.mainView !== "note") return false;
+  return !!tabs.activePath && tabs.groupKey(tabs.activePath) === item.group;
 }
 
 function activateItem(item: (typeof items.value)[number]) {
   ui.showNotes();
-  if (item.book) void book.openBook(item.key);
+  reading.showNotes();
+  if (item.book) void book.openBook(item.group);
   else tabs.activate(item.tab.path);
 }
 
-function onTabMouseUp(e: MouseEvent, path: string) {
-  if (e.button === 1) void tabs.closeGroup(path);
+function closeStrip(list: (typeof items.value)[number][]) {
+  const groups = new Set(list.map((i) => i.group));
+  const paths = tabs.tabs.filter((t) => groups.has(tabs.groupKey(t.path))).map((t) => t.path);
+  if (paths.length) void tabs.closeMany(paths);
+}
+
+function onTabMouseUp(e: MouseEvent, item: (typeof items.value)[number]) {
+  if (e.button !== 1) return;
+  void tabs.closeGroup(item.tab.path);
 }
 
 function onTabMenu(e: MouseEvent, item: (typeof items.value)[number]) {
   const at = items.value.findIndex((i) => i.key === item.key);
-  const pathsOf = (keys: Set<string>) => tabs.tabs.filter((t) => keys.has(tabs.groupKey(t.path))).map((t) => t.path);
+  const others = items.value.filter((i) => i.key !== item.key);
+  const right = items.value.slice(at + 1);
   ctxMenu.show(e, [
-    { kind: "item", label: "关闭", hint: displayShortcut(shortcutOf("tab.close")), action: () => tabs.closeGroup(item.tab.path) },
-    {
-      kind: "item",
-      label: "关闭其他",
-      action: () => tabs.closeMany(pathsOf(new Set(items.value.filter((i) => i.key !== item.key).map((i) => i.key)))),
-      disabled: items.value.length < 2,
-    },
-    {
-      kind: "item",
-      label: "关闭右侧",
-      action: () => tabs.closeMany(pathsOf(new Set(items.value.slice(at + 1).map((i) => i.key)))),
-      disabled: at === items.value.length - 1,
-    },
+    { kind: "item", label: "关闭", hint: displayShortcut(shortcutOf("tab.close")), action: () => onTabMouseUp(new MouseEvent("mouseup", { button: 1 }), item) },
+    { kind: "item", label: "关闭其他", action: () => closeStrip(others), disabled: items.value.length < 2 },
+    { kind: "item", label: "关闭右侧", action: () => closeStrip(right), disabled: at === items.value.length - 1 },
     { kind: "sep" },
-    { kind: "item", label: "固定标签页", action: () => tabs.pin(item.tab.path), disabled: item.book || !item.tab.preview },
-    { kind: "item", label: "在文件树中定位", action: () => { vault.reveal(item.key); vault.selected = item.key; } },
+    {
+      kind: "item",
+      label: "固定标签页",
+      action: () => tabs.pin(item.tab.path),
+      disabled: item.book || !item.tab.preview,
+    },
+    {
+      kind: "item",
+      label: "在文件树中定位",
+      action: () => { vault.reveal(item.group); vault.selected = item.group; },
+    },
   ]);
 }
 
@@ -229,22 +249,35 @@ function onTabDragOver(e: DragEvent, idx: number) {
 }
 
 function onTabDrop(idx: number) {
-  if (dragFrom.value !== null) tabs.reorder(dragFrom.value, idx);
+  const from = dragFrom.value;
   dragFrom.value = dropAt.value = null;
+  if (from === null || from === idx) return;
+  const a = items.value[from];
+  const b = items.value[idx];
+  if (a && b) tabs.reorder(a.idx, b.idx);
+}
+
+function onEsc(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  if (!menuOpen.value && !syncMenu.value) return;
+  menuOpen.value = false;
+  syncMenu.value = null;
+  e.preventDefault();
 }
 </script>
 
 <template>
-  <header class="titlebar" :class="{ 'with-sidebar': settings.sidebarVisible, 'is-mac': isMac }" data-tauri-drag-region>
+  <header class="titlebar" :class="{ 'with-sidebar': settings.sidebarVisible && !bare, 'is-mac': isMac }" data-tauri-drag-region>
     <div ref="menuHost" class="tb-left" data-tauri-drag-region>
       <img class="tb-logo" src="/logo.png" alt="Spark" width="20" height="20" draggable="false" />
       <button class="btn" :class="{ 'is-active': menuOpen }" title="菜单" @click="menuOpen = !menuOpen"><Icon name="menu" /></button>
       <MenuList v-if="menuOpen" :items="MENU" @done="menuOpen = false" />
-      <button class="btn" :title="tipFor('显示/隐藏侧栏', 'view.toggleSidebar')" @click="run('view.toggleSidebar')"><Icon name="sidebar" /></button>
-      <button class="btn" :title="tipFor('后退', 'nav.back')" :disabled="!tabs.canBack" @click="run('nav.back')"><Icon name="left" /></button>
-      <button class="btn" :title="tipFor('前进', 'nav.forward')" :disabled="!tabs.canForward" @click="run('nav.forward')"><Icon name="right" /></button>
+      <button class="btn" :class="{ 'is-active': ui.shelfOpen }" :title="tipFor('打开书架', 'shelf.toggle')" @click="run('shelf.toggle')"><Icon name="book" /></button>
+      <button v-if="!bare" class="btn" :title="tipFor('显示/隐藏侧栏', 'view.toggleSidebar')" @click="run('view.toggleSidebar')"><Icon name="sidebar" /></button>
+      <button v-if="!bare" class="btn" :title="tipFor('后退', 'nav.back')" :disabled="!tabs.canBack" @click="run('nav.back')"><Icon name="left" /></button>
+      <button v-if="!bare" class="btn" :title="tipFor('前进', 'nav.forward')" :disabled="!tabs.canForward" @click="run('nav.forward')"><Icon name="right" /></button>
     </div>
-    <div class="tabs" role="tablist">
+    <div v-if="!bare" class="tabs" role="tablist">
       <button
         v-if="ui.chatOpen"
         class="tab"
@@ -259,21 +292,21 @@ function onTabDrop(idx: number) {
         <span class="x" :title="tipFor('关闭', 'tab.close')" @click.stop="ui.closeChat()"><Icon name="close" sm /></span>
       </button>
       <button
-        v-for="item in items"
+        v-for="(item, index) in items"
         :key="item.key"
         class="tab"
-        :class="{ 'is-active': isActiveItem(item.key), 'is-preview': !item.book && item.tab.preview, 'is-drop': dropAt === item.idx && dragFrom !== item.idx }"
+        :class="{ 'is-active': isActiveItem(item), 'is-preview': !item.book && item.tab.preview, 'is-drop': dropAt === index && dragFrom !== index }"
         role="tab"
-        :aria-selected="isActiveItem(item.key)"
-        :title="item.key"
+        :aria-selected="isActiveItem(item)"
+        :title="item.name"
         draggable="true"
         @click="activateItem(item)"
         @dblclick="!item.book && tabs.pin(item.tab.path)"
-        @mouseup="onTabMouseUp($event, item.tab.path)"
+        @mouseup="onTabMouseUp($event, item)"
         @contextmenu="onTabMenu($event, item)"
-        @dragstart="onTabDragStart($event, item.idx)"
-        @dragover="onTabDragOver($event, item.idx)"
-        @drop.prevent="onTabDrop(item.idx)"
+        @dragstart="onTabDragStart($event, index)"
+        @dragover="onTabDragOver($event, index)"
+        @drop.prevent="onTabDrop(index)"
         @dragend="dragFrom = dropAt = null"
       >
         <Icon v-if="item.book" class="tab-kind" name="book" sm />
@@ -285,7 +318,7 @@ function onTabDrop(idx: number) {
     </div>
     <div class="tb-drag" data-tauri-drag-region />
     <div class="tb-right" data-tauri-drag-region>
-      <div ref="syncHost" class="sync-host">
+      <div v-if="!bare" ref="syncHost" class="sync-host">
         <button class="btn sync" :class="{ 'is-active': syncMenu }" :title="syncMenu ? undefined : !vault.root ? NEED_VAULT_FOR_SYNC : (webdav.mode === 'webdav' ? webdav.title : (gitSyncActive() ? git.syncTitle : '尚未配置同步\n点击打开同步设置'))" @click="onSync($event)">
           <Icon name="sync" />
           <span v-if="webdav.mode === 'webdav' && webdav.badge !== 'unknown'" class="dot" :class="webdav.badge === 'failed' ? 'is-bad' : `is-${webdav.badge}`" />
@@ -324,7 +357,7 @@ function onTabDrop(idx: number) {
           </button>
         </div>
       </div>
-      <button class="btn" :title="tipFor('全文搜索', 'search.focus')" :disabled="!vault.root" @click="run('search.focus')"><Icon name="search" /></button>
+      <button v-if="!bare" class="btn" :title="tipFor('全文搜索', 'search.focus')" :disabled="!vault.root" @click="run('search.focus')"><Icon name="search" /></button>
       <button class="btn" :title="tipFor(`切换到${themeName(settings.toggleThemeTarget)}`, 'view.toggleNight')" @click="run('view.toggleNight')">
         <Icon :name="isDarkTheme(settings.theme) ? 'sun' : 'moon'" />
       </button>

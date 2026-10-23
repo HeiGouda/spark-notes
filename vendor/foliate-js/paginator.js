@@ -1,3 +1,6 @@
+import { samePixelBox } from '../../src/lib/readerPerf.ts'
+import { applyDeskLineHeight } from '../../src/mobile/reader/style.ts'
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
@@ -208,7 +211,10 @@ const setStylesImportant = (el, styles) => {
 }
 
 class View {
-    #observer = new ResizeObserver(() => this.expand())
+    // 回调里同步改 body 会让 ResizeObserver 报 loop completed。改到下一帧，并且尺寸没变就停。
+    #seenBody = null
+    #observerQueued = false
+    #observer = new ResizeObserver(() => this.#queueObservedExpand())
     #element = document.createElement('div')
     #iframe = document.createElement('iframe')
     #contentRange = document.createRange()
@@ -286,6 +292,12 @@ class View {
     }
     render(layout) {
         if (!layout) return
+        const doc = this.document
+        if (doc?.body) {
+            const dir = getDirection(doc)
+            this.#vertical = dir.vertical
+            this.#rtl = dir.rtl
+        }
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
@@ -459,12 +471,34 @@ class View {
         body.style.setProperty('transform', 'translateZ(0)')
         requestAnimationFrame(() => body.style.removeProperty('transform'))
     }
+    #noteBody() {
+        const body = this.document?.body
+        if (!body) return
+        this.#seenBody = { w: body.clientWidth, h: body.clientHeight }
+    }
+    #queueObservedExpand() {
+        const body = this.document?.body
+        if (!body || samePixelBox(this.#seenBody, body.clientWidth, body.clientHeight)) return
+        if (this.#observerQueued) return
+        this.#observerQueued = true
+        requestAnimationFrame(() => {
+            this.#observerQueued = false
+            const live = this.document?.body
+            if (!live || samePixelBox(this.#seenBody, live.clientWidth, live.clientHeight)) return
+            this.expand()
+        })
+    }
     expand() {
         if (!this.document?.documentElement) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
             const otherSide = this.#vertical ? 'width' : 'height'
+            // 视口还没高度时 #size 是 0，再除下去会得到 Infinity，观察器就停不下来
+            if (!(this.#size > 1)) {
+                this.#noteBody()
+                return
+            }
             const contentRect = this.#contentRange.getBoundingClientRect()
             const rootRect = documentElement.getBoundingClientRect()
             // offset caused by column break at the start of the page
@@ -474,6 +508,11 @@ class View {
             const contentSize = contentStart + contentRect[side]
             const pageCount = Math.ceil(contentSize / this.#size)
             const expandedSize = pageCount * this.#size
+            const have = this.#px(this.#iframe.style[side])
+            if (have > 1 && Math.abs(have - expandedSize) < 1) {
+                this.#noteBody()
+                return
+            }
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize + this.#size * 2}px`
@@ -518,34 +557,47 @@ class View {
             const scroller = this.#element.parentElement
             const savedScroll = scroller?.scrollTop ?? 0
             if (scroller) scroller.dataset.sparkMeasure = '1'
+            // 量高度会先把 iframe 收成 0。先记下原来的高度，量完没变就立刻放回去，避免观察器再进来
+            const before = this.#px(this.#iframe.style[side])
             const contentSize = this.#measureScrolled(side)
-            if (!(contentSize > 1)) {
-                if (!(this.#px(this.#iframe.style[side]) > 1)) {
-                    this.#iframe.style[side] = 'auto'
-                    this.#element.style[side] = 'auto'
-                }
-                if (scroller) {
-                    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-                    const next = Math.min(savedScroll, max)
-                    if (Math.abs(scroller.scrollTop - next) > 1) scroller.scrollTop = next
-                    delete scroller.dataset.sparkMeasure
-                }
-                this.#scheduleScrolledExpand()
-                return
-            }
-            this.#expandMisses = 0
-            const expandedSize = contentSize
-            const current = this.#px(this.#iframe.style[side])
-            if (!(current > 1) || Math.abs(current - expandedSize) > 2) {
-                this.#iframe.style[side] = `${expandedSize}px`
-                this.#element.style[side] = `${expandedSize}px`
-            }
-            if (scroller) {
+            const restoreScroll = () => {
+                if (!scroller) return
                 const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
                 const next = Math.min(savedScroll, max)
                 if (Math.abs(scroller.scrollTop - next) > 1) scroller.scrollTop = next
                 delete scroller.dataset.sparkMeasure
             }
+            if (!(contentSize > 1)) {
+                if (this.#expandMisses > 30) {
+                    if (before > 1) {
+                        this.#iframe.style[side] = `${before}px`
+                        this.#element.style[side] = `${before}px`
+                    }
+                    restoreScroll()
+                    this.#noteBody()
+                    return
+                }
+                if (!(this.#px(this.#iframe.style[side]) > 1)) {
+                    this.#iframe.style[side] = 'auto'
+                    this.#element.style[side] = 'auto'
+                }
+                restoreScroll()
+                this.#scheduleScrolledExpand()
+                this.#noteBody()
+                return
+            }
+            this.#expandMisses = 0
+            const expandedSize = contentSize
+            if (before > 1 && Math.abs(before - expandedSize) <= 2) {
+                this.#iframe.style[side] = `${before}px`
+                this.#element.style[side] = `${before}px`
+                restoreScroll()
+                this.#noteBody()
+                return
+            }
+            this.#iframe.style[side] = `${expandedSize}px`
+            this.#element.style[side] = `${expandedSize}px`
+            restoreScroll()
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
             if (this.#overlayer) {
@@ -557,6 +609,7 @@ class View {
             }
         }
         this.onExpand()
+        this.#noteBody()
     }
     set overlayer(overlayer) {
         this.#overlayer = overlayer
@@ -577,7 +630,10 @@ export class Paginator extends HTMLElement {
         'max-inline-size', 'max-block-size', 'max-column-count',
     ]
     #root = this.attachShadow({ mode: 'closed' })
-    #observer = new ResizeObserver(() => this.render())
+    #renderedBox = null
+    #observerRenderQueued = false
+    // 容器尺寸没变就不要 render()。render 会重排整章，观察器再看见这次改动就会循环
+    #observer = new ResizeObserver(() => this.#queueObservedRender())
     #top
     #background
     #container
@@ -587,6 +643,8 @@ export class Paginator extends HTMLElement {
     #vertical = false
     #rtl = false
     #margin = 0
+    /** 左右翻页时每一页的整数宽度，和分栏步长相同，避免翻到后面露出下一栏 */
+    #pageStride = 0
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
@@ -999,7 +1057,7 @@ export class Paginator extends HTMLElement {
         }
         this.#view = view
         // 藏着加载的那一帧量出来常常是 0，显示后再量一次，否则整章没有字
-        if (this.scrolled) view.wake()
+        view.wake()
         return true
     }
     #beforeRender({ vertical, rtl, background }) {
@@ -1012,14 +1070,24 @@ export class Paginator extends HTMLElement {
 
         const { width, height } = this.#container.getBoundingClientRect()
         const size = vertical ? height : width
+        // 容器还没尺寸时不要排成 0 宽。那一帧量出来的页数是 0，之后也不一定会再排
+        if (!(size > 1)) {
+            this.#pageStride = 0
+            return null
+        }
+        // 翻页步长用整数，并且不小于容器。亚像素的容器不会把下一栏露出来
+        const page = Math.ceil(size)
 
         const style = getComputedStyle(this.#top)
-        const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
-        const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
+        const maxInlineRaw = parseFloat(style.getPropertyValue('--_max-inline-size'))
+        const maxInlineSize = Number.isFinite(maxInlineRaw) && maxInlineRaw > 1 ? maxInlineRaw : page
+        const maxColumnRaw = parseInt(style.getPropertyValue('--_max-column-count-spread'))
+        const maxColumnCount = Number.isFinite(maxColumnRaw) && maxColumnRaw > 0 ? maxColumnRaw : 1
         const margin = parseFloat(style.getPropertyValue('--_margin'))
-        this.#margin = margin
+        this.#margin = Number.isFinite(margin) ? margin : 0
 
-        const g = parseFloat(style.getPropertyValue('--_gap')) / 100
+        const gRaw = parseFloat(style.getPropertyValue('--_gap'))
+        const g = Number.isFinite(gRaw) ? gRaw / 100 : 0
         // The gap will be a percentage of the #container, not the whole view.
         // This means the outer padding will be bigger than the column gap. Let
         // `a` be the gap percentage. The actual percentage for the column gap
@@ -1037,10 +1105,11 @@ export class Paginator extends HTMLElement {
         //     f(x) = x / (1 + x).
         // But we want to keep the outer padding, and make the inner gap bigger.
         // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
-        const gap = -g / (g - 1) * size
+        const gap = g > 0 && g < 1 ? Math.round((-g / (g - 1)) * page) : 0
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
+            this.#pageStride = 0
             // FIXME: vertical-rl only, not -lr
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
@@ -1054,8 +1123,9 @@ export class Paginator extends HTMLElement {
             return { flow, margin, gap, columnWidth }
         }
 
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
-        const columnWidth = (size / divisor) - gap
+        const divisor = Math.min(maxColumnCount, Math.max(1, Math.ceil(page / maxInlineSize)))
+        const columnWidth = Math.max(1, Math.round((page - gap) / divisor))
+        this.#pageStride = page
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 
         const marginalDivisor = vertical
@@ -1075,7 +1145,11 @@ export class Paginator extends HTMLElement {
         this.#header.replaceChildren(...heads)
         this.#footer.replaceChildren(...feet)
 
-        return { height, width, margin, gap, columnWidth }
+        return {
+            height: vertical ? page : Math.max(1, Math.round(height)),
+            width: vertical ? Math.max(1, Math.round(width)) : page,
+            margin, gap, columnWidth,
+        }
     }
     #paintBackground(value) {
         if (typeof value !== 'string') return
@@ -1091,16 +1165,41 @@ export class Paginator extends HTMLElement {
         if (this.scrollProp === 'scrollTop') element.scrollLeft = 0
         else element.scrollTop = 0
     }
+    #queueObservedRender() {
+        const el = this.#container
+        if (!el || samePixelBox(this.#renderedBox, el.clientWidth, el.clientHeight)) return
+        if (this.#observerRenderQueued) return
+        this.#observerRenderQueued = true
+        requestAnimationFrame(() => {
+            this.#observerRenderQueued = false
+            const live = this.#container
+            if (!live || samePixelBox(this.#renderedBox, live.clientWidth, live.clientHeight)) return
+            this.render()
+        })
+    }
+    #rememberRenderBox() {
+        const el = this.#container
+        if (!el) return
+        this.#renderedBox = { w: el.clientWidth, h: el.clientHeight }
+    }
     render() {
         if (!this.#view) return
+        const doc = this.#view.document
+        if (doc?.body) {
+            const dir = getDirection(doc)
+            this.#vertical = dir.vertical
+            this.#rtl = dir.rtl
+        }
         const anchor = this.#anchor
+        const layout = this.#beforeRender({
+            vertical: this.#vertical,
+            rtl: this.#rtl,
+        })
+        if (!layout) return
         // preloaded sections were laid out for the old size or flow
         this.unpeek()
         this.#dropSpares()
-        this.#view.render(this.#beforeRender({
-            vertical: this.#vertical,
-            rtl: this.#rtl,
-        }))
+        this.#view.render(layout)
         this.#resetCrossScroll()
         void this.#scrollToAnchor(anchor)
         if (!this.scrolled) this.#forgetSpine()
@@ -1117,6 +1216,7 @@ export class Paginator extends HTMLElement {
                 void this.#scrollToAnchor(anchor)
             })
         }
+        this.#rememberRenderBox()
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -1132,6 +1232,7 @@ export class Paginator extends HTMLElement {
             : scrolled ? 'height' : 'width'
     }
     get size() {
+        if (!this.scrolled && this.#pageStride > 1) return this.#pageStride
         return this.#container.getBoundingClientRect()[this.sideProp]
     }
     get viewSize() {
@@ -1772,9 +1873,17 @@ export class Paginator extends HTMLElement {
         const [$beforeStyle, $style] = $$styles
         if (Array.isArray(styles)) {
             const [beforeStyle, style] = styles
+            if ($beforeStyle.textContent === beforeStyle && $style.textContent === style) return false
             $beforeStyle.textContent = beforeStyle
             $style.textContent = style
-        } else $style.textContent = styles
+        } else {
+            // 翻章会再调用 setStyles。样式没变就不要重写，否则整章重排，字体也可能重新加载
+            if ($style.textContent === styles) return false
+            $style.textContent = styles
+        }
+        // 样式表的元素选择器压不过书里带类名或行内 !important 的行距。写进行内样式后再排。
+        const leading = this.getAttribute('data-leading')
+        if (leading) applyDeskLineHeight(doc, leading)
         return true
     }
     setStyles(styles) {
@@ -1789,11 +1898,16 @@ export class Paginator extends HTMLElement {
         for (const view of views) {
             if (!view?.document || !this.#applyStyles(view.document)) continue
             applied = true
-            // 上下滚动里前后章也要跟着字号、行距重排，不然只有当前章是阅读设置
-            if (this.scrolled && view.element?.isConnected && view.element.style.position !== 'absolute')
-                view.expand()
         }
-        if (!applied) return
+        // 行距和书写方向变了要重排。只改样式不重排时，竖排书会停在空白页，下一栏也会露出来
+        if (!applied || !this.#view) return
+        this.render()
+        if (this.scrolled) {
+            for (const view of views) {
+                if (view === this.#view) continue
+                if (view.element?.isConnected && view.element.style.position !== 'absolute') view.expand()
+            }
+        }
 
         // NOTE: needs `requestAnimationFrame` in Chromium
         requestAnimationFrame(() => {

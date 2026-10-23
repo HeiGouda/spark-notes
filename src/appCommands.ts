@@ -29,6 +29,7 @@ import { useChatStore } from "./stores/chat";
 import { useDiagramStore } from "./stores/diagram";
 import { useMindGenStore } from "./stores/mindGen";
 import { useFlowGenStore } from "./stores/flowGen";
+import { useReadingStore } from "./stores/reading";
 import { THEMES, themeCommandId } from "./lib/themes";
 
 /** 插入类的格式工具，在命令面板里归到“插入” */
@@ -44,6 +45,7 @@ export function registerAppCommands(): void {
   const ui = useUiStore();
   const git = useGitStore();
   const webdav = useWebdavStore();
+  const reading = useReadingStore();
   const hasEditor = () => !!editor.editor;
   const hasVault = () => !!vault.root;
   const onEditor = (fn: (e: NonNullable<typeof editor.editor>) => unknown) => () => {
@@ -156,7 +158,7 @@ export function registerAppCommands(): void {
 
   /** 查找栏：笔记和图共用（需求文档 5.1、5.18） */
   const diagramShown = () => !!tabs.active && tabs.active.kind !== "note" && !!diagramStore.handle;
-  const canFind = () => (diagramShown() ? true : hasEditor());
+  const canFind = () => !reading.showingBook && (diagramShown() ? true : hasEditor());
   function openFind(replace: boolean) {
     if (diagramShown()) ui.openFind(replace, diagramStore.handle!.find.selectedText());
     else if (editor.editor) ui.openFind(replace, selectionText(editor.editor));
@@ -294,6 +296,39 @@ export function registerAppCommands(): void {
     { id: "insert.image", title: "插入图片", category: "插入", defaultShortcut: "Ctrl+Shift+I", run: insertImageFromDialog, enabled: hasEditor },
     // 视图
     { id: "view.toggleSidebar", title: "显示/隐藏侧栏", category: "视图", defaultShortcut: "Ctrl+Shift+B", run: () => settings.toggleSidebar() },
+    { id: "shelf.toggle", title: "打开书架", category: "阅读", defaultShortcut: null, run: () => reading.toggleShelf() },
+    {
+      id: "read.toc",
+      title: "目录",
+      category: "阅读",
+      defaultShortcut: null,
+      enabled: () => reading.showingBook,
+      run: () => reading.bridge?.toggleToc(),
+    },
+    {
+      id: "read.find",
+      title: "查找",
+      category: "阅读",
+      defaultShortcut: null,
+      enabled: () => reading.showingBook,
+      run: () => reading.bridge?.openFind(),
+    },
+    {
+      id: "read.flow",
+      title: "翻页方式",
+      category: "阅读",
+      defaultShortcut: null,
+      enabled: () => reading.showingBook && !reading.activeBook?.fixed,
+      run: () => reading.bridge?.toggleFlow(),
+    },
+    {
+      id: "read.settings",
+      title: "阅读设置",
+      category: "阅读",
+      defaultShortcut: null,
+      enabled: () => reading.showingBook,
+      run: () => reading.bridge?.toggleSettings(),
+    },
     { id: "view.toggleToolbar", title: "显示/隐藏格式工具栏", category: "视图", defaultShortcut: null, run: () => settings.toggleToolbar() },
     { id: "view.toggleStatusbar", title: "显示/隐藏状态栏", category: "视图", defaultShortcut: null, run: () => settings.toggleStatusbar() },
     {
@@ -325,7 +360,7 @@ export function registerAppCommands(): void {
       defaultShortcut: "Ctrl+W",
       // 表格簿是一项标签页：关闭它会关掉里面所有打开的表
       run: () => (ui.mainView === "chat" ? ui.closeChat() : tabs.activePath && tabs.closeGroup(tabs.activePath)),
-      enabled: () => !!tabs.activePath || ui.mainView === "chat",
+      enabled: () => !reading.showingBook && (!!tabs.activePath || ui.mainView === "chat"),
     },
     {
       id: "sheet.next",
@@ -343,10 +378,10 @@ export function registerAppCommands(): void {
       run: () => book.go(-1),
       enabled: () => !!book.activeBook && ui.mainView === "note",
     },
-    { id: "tab.next", title: "下一个标签页", category: "标签页", defaultShortcut: "Ctrl+Tab", run: () => tabs.cycle(1) },
-    { id: "tab.prev", title: "上一个标签页", category: "标签页", defaultShortcut: "Ctrl+Shift+Tab", run: () => tabs.cycle(-1) },
-    { id: "nav.back", title: "后退", category: "导航", defaultShortcut: "Alt+←", run: () => tabs.back(), enabled: () => tabs.canBack },
-    { id: "nav.forward", title: "前进", category: "导航", defaultShortcut: "Alt+→", run: () => tabs.forward(), enabled: () => tabs.canForward },
+    { id: "tab.next", title: "下一个标签页", category: "标签页", defaultShortcut: "Ctrl+Tab", run: () => { if (!reading.showingBook) tabs.cycle(1); } },
+    { id: "tab.prev", title: "上一个标签页", category: "标签页", defaultShortcut: "Ctrl+Shift+Tab", run: () => { if (!reading.showingBook) tabs.cycle(-1); } },
+    { id: "nav.back", title: "后退", category: "导航", defaultShortcut: "Alt+←", run: () => tabs.back(), enabled: () => !reading.showingBook && tabs.canBack },
+    { id: "nav.forward", title: "前进", category: "导航", defaultShortcut: "Alt+→", run: () => tabs.forward(), enabled: () => !reading.showingBook && tabs.canForward },
     { id: "palette.files", title: "快速打开", category: "导航", defaultShortcut: "Ctrl+P", run: () => (ui.palette = "files"), enabled: hasVault },
     { id: "palette.commands", title: "命令面板", category: "导航", defaultShortcut: "Ctrl+Shift+P", run: () => (ui.palette = "commands") },
     // 搜索
@@ -359,7 +394,7 @@ export function registerAppCommands(): void {
         if (!settings.sidebarVisible) settings.toggleSidebar();
         ui.search();
       },
-      enabled: hasVault,
+      enabled: () => !reading.showingBook && hasVault(),
     },
     // 帮助
     { id: "git.settings", title: "Git 设置", category: "版本控制", defaultShortcut: null, run: () => git.openSettings(), enabled: hasVault },

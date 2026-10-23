@@ -1,0 +1,229 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import { bookExt, cloudCoverFace, shelfCoverStyle, unsupportedMessage } from "../lib/deskShelf";
+import { bookStem } from "../mobile/shelf";
+import { sizeLabel } from "../mobile/browse";
+import { useContextMenuStore } from "../stores/contextMenu";
+import { useNoticeStore } from "../stores/notice";
+import { useReadingStore } from "../stores/reading";
+import { useUiStore } from "../stores/ui";
+
+const reading = useReadingStore();
+const ui = useUiStore();
+const notice = useNoticeStore();
+const ctx = useContextMenuStore();
+const root = ref<HTMLElement | null>(null);
+let dropAt = 0;
+let unlisten: (() => void) | null = null;
+
+function showLocal(id: string): boolean {
+  if (reading.blockReason) return true;
+  return reading.cloudLoaded && !reading.onCloud.has(id);
+}
+
+const brokenCoverSrc = ref<Record<string, string>>({});
+
+function coverStyle(name: string) {
+  return shelfCoverStyle(name);
+}
+
+/** 云端封面：本机已有封面图就用图，否则和本机书同一套颜色。加载失败的地址不再反复请求。 */
+const cloudFaces = computed(() => {
+  const broken = brokenCoverSrc.value;
+  const covers = reading.covers;
+  const faces: Record<string, ReturnType<typeof cloudCoverFace>> = {};
+  for (const book of reading.cloud) {
+    const url = book.localId ? (covers[book.localId] ?? "") : "";
+    const failed = url.trim() !== "" && broken[book.rel] === url.trim();
+    faces[book.rel] = cloudCoverFace(book.name, url, failed);
+  }
+  return faces;
+});
+
+function onCloudCoverError(rel: string, src: string) {
+  if (!src || brokenCoverSrc.value[rel] === src) return;
+  brokenCoverSrc.value = { ...brokenCoverSrc.value, [rel]: src };
+}
+
+function fractionOf(id: string): number {
+  return reading.progress[id] ?? 0;
+}
+
+function onCardMenu(e: MouseEvent, id: string) {
+  const book = reading.books.find((b) => b.id === id);
+  if (!book) return;
+  const uploaded = reading.onCloud.has(id);
+  const cloudRel = reading.cloud.find((b) => b.localId === id)?.rel;
+  const items = uploaded
+    ? [
+        { kind: "item" as const, label: "移除下载", action: () => void reading.removeDownload(id) },
+        { kind: "item" as const, label: "从云端删除", action: () => { if (cloudRel) void reading.deleteCloud(cloudRel); else notice.inform("云端列表里没有这本书"); } },
+      ]
+    : [
+        { kind: "item" as const, label: "上传", disabled: !!reading.blockReason, title: reading.blockReason ?? undefined, action: () => void reading.upload(id) },
+        { kind: "item" as const, label: "删除", action: () => void reading.removeLocal(id) },
+      ];
+  ctx.show(e, items);
+}
+
+function onCloudMenu(e: MouseEvent, rel: string) {
+  ctx.show(e, [{ kind: "item", label: "从云端删除", action: () => void reading.deleteCloud(rel) }]);
+}
+
+async function pickFiles() {
+  const picked = await open({
+    multiple: true,
+    title: "导入书籍",
+    filters: [{ name: "电子书", extensions: ["epub", "mobi", "azw3", "pdf", "txt"] }],
+  });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (!paths.length) return;
+  try {
+    await reading.importPaths(paths);
+  } catch (e) {
+    notice.report("导入失败", e);
+  }
+}
+
+async function importDropped(paths: string[]) {
+  if (!paths.length || Date.now() - dropAt < 800) return;
+  dropAt = Date.now();
+  const bad = paths.filter((p) => !bookExt(p.split(/[\\/]/).pop() || p));
+  if (bad.length && bad.length === paths.length) {
+    notice.inform(unsupportedMessage(bad.map((p) => p.split(/[\\/]/).pop() || p)));
+    return;
+  }
+  try {
+    await reading.importPaths(paths);
+  } catch (e) {
+    notice.report("导入失败", e);
+  }
+}
+
+function inShelf(x: number, y: number): boolean {
+  const el = root.value;
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+async function showCloud() {
+  reading.pane = "cloud";
+  try {
+    await reading.refreshCloud();
+  } catch (e) {
+    reading.cloudError = e instanceof Error ? e.message : String(e);
+  }
+}
+
+function onKey(e: KeyboardEvent) {
+  if (!ui.shelfOpen || e.key !== "Escape") return;
+  if (reading.confirmAsk) {
+    reading.answerConfirm(false);
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  if (reading.conflictAsk) {
+    reading.answerConflict("skip");
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener("keydown", onKey, true);
+  try {
+    await reading.init();
+    void reading.ensureCovers();
+    if (!reading.blockReason) void reading.refreshCloud().catch((e) => { reading.cloudError = e instanceof Error ? e.message : String(e); });
+  } catch (e) {
+    notice.report("打开书架失败", e);
+  }
+  try {
+    unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+      if (!ui.shelfOpen || event.payload.type !== "drop") return;
+      const pos = event.payload.position;
+      if (!inShelf(pos.x, pos.y)) return;
+      void importDropped(event.payload.paths);
+    });
+  } catch (e) {
+    notice.report("不能接收拖入的文件", e);
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey, true);
+  unlisten?.();
+});
+</script>
+
+<template>
+  <div ref="root" class="shelf">
+    <div class="shelf-bar">
+      <strong>书架</strong>
+      <button class="fb-txt" type="button" :class="{ 'is-on': reading.pane === 'shelf' }" @click="reading.pane = 'shelf'">本机</button>
+      <button class="fb-txt" type="button" :disabled="!!reading.blockReason" :title="reading.blockReason ?? '查看云端'" @click="showCloud">云端</button>
+      <button class="fb-txt shelf-import" type="button" @click="pickFiles"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus" /></svg>导入</button>
+      <span class="tb-spacer" />
+      <span v-if="reading.blockReason" class="shelf-reason">{{ reading.blockReason }}</span>
+    </div>
+
+    <div v-if="reading.pane === 'shelf'" class="shelf-grid">
+      <button v-for="book in reading.shown" :key="book.id" class="shelf-card" type="button" @click="reading.openBook(book.id)" @contextmenu="onCardMenu($event, book.id)">
+        <span class="shelf-cover" :style="reading.covers[book.id] ? undefined : coverStyle(book.name)">
+          <img v-if="reading.covers[book.id]" :src="reading.covers[book.id]" alt="" />
+          <span v-else class="shelf-title">{{ bookStem(book.name) }}</span>
+          <span v-if="bookExt(book.name) === 'txt'" class="shelf-badge">TXT</span>
+          <span v-if="showLocal(book.id)" class="shelf-badge shelf-badge-local">本地</span>
+          <span class="shelf-meter"><span :style="{ width: `${Math.round(fractionOf(book.id) * 100)}%` }" /></span>
+        </span>
+        <span class="shelf-name">{{ bookStem(book.name) }}</span>
+        <span class="shelf-meta">{{ reading.progressText(book.id) }}<template v-if="reading.uploads[book.id]"> · 上传中</template></span>
+      </button>
+      <p v-if="!reading.books.length" class="shelf-empty">还没有书。导入 EPUB、MOBI、AZW3、PDF 或 TXT，也可以从云端下载。</p>
+    </div>
+
+    <div v-else class="shelf-cloud">
+      <button class="fb-txt shelf-back" type="button" @click="reading.pane = 'shelf'">返回书架</button>
+      <p v-if="reading.cloudError" class="shelf-reason">{{ reading.cloudError }}</p>
+      <div class="shelf-grid">
+        <button v-for="book in reading.cloud" :key="book.rel" class="shelf-card" type="button" @click="book.localId ? reading.openBook(book.localId) : reading.download(book)" @contextmenu="onCloudMenu($event, book.rel)">
+          <span class="shelf-cover" :style="cloudFaces[book.rel]?.style ?? undefined">
+            <img v-if="cloudFaces[book.rel]?.src" :src="cloudFaces[book.rel].src" alt="" @error="onCloudCoverError(book.rel, cloudFaces[book.rel]?.src ?? '')" />
+            <span class="shelf-badge">{{ book.ext.toUpperCase() }}</span>
+            <span v-if="reading.downloads[book.rel]" class="shelf-meter"><span :style="{ width: `${reading.downloads[book.rel].percent}%` }" /></span>
+            <span v-else-if="book.localId" class="shelf-meter"><span :style="{ width: `${Math.round(fractionOf(book.localId) * 100)}%` }" /></span>
+          </span>
+          <span class="shelf-name">{{ bookStem(book.name) }}</span>
+          <span class="shelf-meta">{{ sizeLabel(book.size) }} · {{ reading.downloads[book.rel] ? `下载中 ${reading.downloads[book.rel].percent}%` : (book.localId ? reading.progressText(book.localId) : "未下载") }}</span>
+        </button>
+        <p v-if="!reading.cloud.length && !reading.cloudError" class="shelf-empty">云端目录里没有书。</p>
+      </div>
+    </div>
+
+    <div v-if="reading.confirmAsk" class="mask" @mousedown.self="reading.answerConfirm(false)">
+      <div class="pop shelf-ask" role="dialog" :aria-label="reading.confirmAsk.title">
+        <h3>{{ reading.confirmAsk.title }}</h3>
+        <p>{{ reading.confirmAsk.body }}</p>
+        <div class="shelf-ask-actions">
+          <button class="fb-txt" type="button" @click="reading.answerConfirm(false)">取消</button>
+          <button class="btn-primary btn-danger" type="button" @click="reading.answerConfirm(true)">{{ reading.confirmAsk.ok }}</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="reading.conflictAsk" class="mask" @mousedown.self="reading.answerConflict('skip')">
+      <div class="pop shelf-ask" role="dialog" aria-label="云端已有同名文件">
+        <h3>云端已有《{{ bookStem(reading.conflictAsk.name) }}》</h3>
+        <p>{{ reading.conflictAsk.detail }}</p>
+        <div class="shelf-ask-actions">
+          <button class="fb-txt" type="button" @click="reading.answerConflict('skip')">跳过</button>
+          <button class="fb-txt" type="button" @click="reading.answerConflict('rename')">另存为「{{ reading.conflictAsk.suggest }}」</button>
+          <button class="btn-primary" type="button" @click="reading.answerConflict('overwrite')">覆盖</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

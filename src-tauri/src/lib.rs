@@ -871,7 +871,39 @@ pub fn run() {
             #[cfg(target_os = "android")]
             shelf::commands::shelf_text_read,
             #[cfg(target_os = "android")]
-            shelf::commands::shelf_text_write
+            shelf::commands::shelf_text_write,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_list,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_import,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_import_bytes,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_remove,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_book_file,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_covers,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_cover_save,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_progress,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_read_point,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_save_point,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_cloud,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_upload,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_download,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_delete_cloud,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_pull_point,
+            #[cfg(not(target_os = "android"))]
+            shelf::desk::desk_shelf_push_point
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

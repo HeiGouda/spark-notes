@@ -1,5 +1,6 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { READER_THEMES, isReaderFont, readerCss, tocDepth } from "./style";
+import { READER_THEMES, applyDeskLineHeight, isReaderFont, readerCss, tocDepth, useHorizontalBookClass } from "./style";
 
 describe("电子书排版样式", () => {
   const base = { palette: READER_THEMES["夜读"], size: 20, leading: "宽松" as const, font: "宋体" as const };
@@ -19,6 +20,63 @@ describe("电子书排版样式", () => {
 
   it("书页只许单指拖动，不许双指缩放", () => {
     expect(readerCss(base)).toContain("html { touch-action: pan-x pan-y !important; }");
+  });
+
+  it("电脑端可重排的书强制横排，手机端不改书写方向", () => {
+    const desk = readerCss({ ...base, horizontal: true });
+    expect(desk).toContain("writing-mode: horizontal-tb !important");
+    expect(desk).toContain(".spark-horizontal, .spark-horizontal body { direction: ltr !important; }");
+    expect(desk).toContain(".vrtl [class*='indent'] { text-indent: 0 !important; padding-top: 0 !important; }");
+    expect(readerCss(base)).not.toContain("writing-mode");
+  });
+
+  it("自由倍数落到电脑三档，不再按原数写进行距", () => {
+    expect(readerCss({ ...base, leading: 1.9, desk: true })).toContain("line-height: 1.8 !important");
+    expect(readerCss({ ...base, leading: 1.35, desk: true })).toContain("line-height: 1.45 !important");
+    expect(readerCss({ ...base, leading: 2.7, desk: true })).toContain("line-height: 2.4 !important");
+    expect(readerCss({ ...base, leading: 9, desk: true })).toContain("line-height: 2.4 !important");
+  });
+
+  it("竖排书根上的 vrtl 换成横排类，横排书不动", () => {
+    document.body.innerHTML = "<div></div>";
+    const doc = document.implementation.createHTMLDocument("书");
+    doc.documentElement.className = "vrtl";
+    doc.documentElement.setAttribute("dir", "rtl");
+    doc.body.className = "p-text";
+    useHorizontalBookClass(doc);
+    expect(doc.documentElement.classList.contains("vrtl")).toBe(false);
+    expect(doc.documentElement.classList.contains("hltr")).toBe(true);
+    expect(doc.documentElement.classList.contains("spark-horizontal")).toBe(true);
+    expect(doc.documentElement.getAttribute("dir")).toBe("ltr");
+
+    const horizontal = document.implementation.createHTMLDocument("横");
+    horizontal.documentElement.setAttribute("dir", "rtl");
+    useHorizontalBookClass(horizontal);
+    expect(horizontal.documentElement.classList.contains("spark-horizontal")).toBe(false);
+    expect(horizontal.documentElement.getAttribute("dir")).toBe("rtl");
+  });
+
+  it("电脑端行距用自己的三档，手机端仍是 1.5 / 1.8 / 2.2", () => {
+    expect(readerCss({ ...base, leading: "紧凑", desk: true })).toContain("line-height: 1.45 !important");
+    expect(readerCss({ ...base, leading: "标准", desk: true })).toContain("line-height: 1.8 !important");
+    expect(readerCss({ ...base, leading: "宽松", desk: true })).toContain("line-height: 2.4 !important");
+    expect(readerCss({ ...base, leading: "紧凑" })).toContain("line-height: 1.5 !important");
+    expect(readerCss({ ...base, leading: "宽松" })).toMatch(/line-height: 2\.2 !important/);
+    expect(readerCss({ ...base, leading: "宽松" })).not.toContain("line-height: 2.4");
+  });
+
+  it("行内 important 压过书里带类名的行距，纯图片容器不动", () => {
+    const doc = document.implementation.createHTMLDocument("书");
+    doc.head.append(Object.assign(doc.createElement("style"), { textContent: ".a.b { line-height: 1.1 !important; }" }));
+    doc.body.innerHTML = `<p class="a b" style="line-height: 1.1">正文</p><div class="fig"><img alt=""></div>`;
+    applyDeskLineHeight(doc, "宽松");
+    const p = doc.querySelector("p");
+    expect(p?.style.getPropertyPriority("line-height")).toBe("important");
+    expect(p?.style.lineHeight).toBe("2.4");
+    expect(doc.body.style.getPropertyPriority("line-height")).toBe("important");
+    expect(doc.querySelector(".fig")?.getAttribute("style")).toBeNull();
+    applyDeskLineHeight(doc, "1.35");
+    expect(p?.style.lineHeight).toBe("1.45");
   });
 
   it("选了宋体、楷体时带上打包字体的 @font-face", () => {

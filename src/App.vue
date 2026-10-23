@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import IconSprite from "./components/IconSprite.vue";
 import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
@@ -38,12 +38,16 @@ import AiStructureDialog from "./components/AiStructureDialog.vue";
 import FlowGenDialog from "./components/FlowGenDialog.vue";
 import MindGenDialog from "./components/MindGenDialog.vue";
 import ChatView from "./components/ChatView.vue";
+import ShelfView from "./components/ShelfView.vue";
+import BookView from "./components/BookView.vue";
 import { useGitStore } from "./stores/git";
+import { useReadingStore } from "./stores/reading";
 
 const settings = useSettingsStore();
 const tabs = useTabsStore();
 const book = useBookStore();
 const ui = useUiStore();
+const reading = useReadingStore();
 /** 与 tauri.conf.json 里的最小窗口一致；一键隐藏时取消这个限制 */
 const WINDOW_MIN = new LogicalSize(720, 480);
 
@@ -97,6 +101,13 @@ const shownNotes = computed(() => {
 function onKeyDown(e: KeyboardEvent) {
   // 快捷键弹窗正在录入组合键时，按键交给弹窗
   if (ui.recording) return;
+  const inBook = e.target instanceof Element && !!e.target.closest(".book-page, .book-find");
+  if (reading.showingBook && inBook && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    e.stopPropagation();
+    reading.bridge?.openFind();
+    return;
+  }
   const cmd = dispatchShortcut(e);
   if (!cmd) return;
   e.preventDefault();
@@ -116,8 +127,11 @@ onMounted(async () => {
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("dragover", blockFileDrop);
   window.addEventListener("drop", blockFileDrop);
+  void reading.init().catch((e) => useNoticeStore().report("打开书架失败", e));
   unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
     await settings.flushVaultUi();
+    const missed = await reading.pushOpen();
+    if (missed.length) await message(missed.join("\n"), { title: "阅读进度没能上传", kind: "warning" });
     const saved = await tabs.flushAll();
     if (!saved) {
       const quit = await ask("有笔记保存失败，退出将丢失这些修改。仍要退出吗？", {
@@ -162,8 +176,11 @@ onBeforeUnmount(() => {
     <div v-if="ui.chromeHidden" class="chrome-drag" data-tauri-drag-region />
     <TitleBar v-if="!ui.chromeHidden" />
     <div class="body">
-      <Sidebar v-if="settings.sidebarVisible && !ui.chromeHidden" />
+      <Sidebar v-if="settings.sidebarVisible && !ui.chromeHidden && !ui.shelfOpen && !reading.showingBook" />
       <main class="main">
+        <ShelfView v-if="ui.shelfOpen" />
+        <BookView v-else-if="reading.showingBook && reading.activeBook" :key="reading.activeBook.id" />
+        <template v-else>
         <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown && !ui.chromeHidden" />
         <DiagramView v-if="tabs.active && diagramShown" v-show="!chatShown" :key="tabs.active.path" :tab="tabs.active" />
         <!-- 切到 AI 对话或别的笔记时，编辑器只隐藏不销毁，留下光标和阅读位置 -->
@@ -172,6 +189,7 @@ onBeforeUnmount(() => {
         <FindBar v-if="tabs.active && !chatShown" />
         <SheetBar v-if="book.activeBook && !chatShown" />
         <ChatView v-if="ui.chatOpen" v-show="chatShown" />
+        </template>
       </main>
     </div>
     <StatusBar v-if="settings.statusbarVisible && !ui.chromeHidden" />

@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
+import { isRegistered, register, unregister, type ShortcutHandler } from "@tauri-apps/plugin-global-shortcut";
 import { watch } from "vue";
 import { shortcutOf } from "./commands";
 import { toGlobalAccelerator } from "./shortcut";
@@ -54,6 +54,68 @@ async function revealIfStuck(): Promise<void> {
   await showWindow();
 }
 
+/** 插件把 Windows 的 ERROR_HOTKEY_ALREADY_REGISTERED 写成这句。 */
+export function isHotkeyAlreadyRegistered(error: unknown): boolean {
+  return errorText(error).includes("HotKey already registered");
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return String(error);
+}
+
+export interface GlobalShortcutApi {
+  isRegistered(accelerator: string): Promise<boolean>;
+  register(accelerator: string, handler: ShortcutHandler): Promise<void>;
+  unregister(accelerator: string | string[]): Promise<void>;
+}
+
+/**
+ * 本应用已经登记过同一热键时先解除再注册。
+ * 页面重新加载后 JS 状态清空，但插件和系统里仍留着上一次的 RegisterHotKey；
+ * 不先解注册，第二次会报 HotKey already registered。
+ * 别的进程占着同一组合时解不掉，重试一次后仍把错误抛出去。
+ */
+export async function claimGlobalShortcut(
+  accelerator: string,
+  handler: ShortcutHandler,
+  api: GlobalShortcutApi,
+): Promise<void> {
+  if (await owns(accelerator, api)) await releaseOwn(accelerator, api);
+  try {
+    await api.register(accelerator, handler);
+  } catch (error) {
+    if (!isHotkeyAlreadyRegistered(error)) throw error;
+    await releaseOwn(accelerator, api);
+    await api.register(accelerator, handler);
+  }
+}
+
+async function owns(accelerator: string, api: GlobalShortcutApi): Promise<boolean> {
+  try {
+    return await api.isRegistered(accelerator);
+  } catch {
+    return true;
+  }
+}
+
+async function releaseOwn(accelerator: string, api: GlobalShortcutApi): Promise<void> {
+  try {
+    await api.unregister(accelerator);
+  } catch {
+    // 本应用没有这条登记时，系统拒绝解注册
+  }
+}
+
+const shortcutApi: GlobalShortcutApi = { isRegistered, register, unregister };
+
+function onBossShortcut(event: { state: string }): void {
+  if (event.state !== "Pressed") return;
+  toggleBoss().catch((e) => useNoticeStore().report("老板键失败", e));
+}
+
 async function apply(gen: number, spec: string | null, recording: boolean): Promise<void> {
   if (gen !== generation) return;
   const next = !recording && spec ? toGlobalAccelerator(spec) : null;
@@ -61,7 +123,7 @@ async function apply(gen: number, spec: string | null, recording: boolean): Prom
     const prev = registered;
     registered = null;
     armed = false;
-    await unregister(prev);
+    await releaseOwn(prev, shortcutApi);
     if (gen !== generation) return;
   }
   if (!next) {
@@ -70,10 +132,7 @@ async function apply(gen: number, spec: string | null, recording: boolean): Prom
   }
   if (registered === next) return;
   try {
-    await register(next, (event) => {
-      if (event.state !== "Pressed") return;
-      toggleBoss().catch((e) => useNoticeStore().report("老板键失败", e));
-    });
+    await claimGlobalShortcut(next, onBossShortcut, shortcutApi);
   } catch (e) {
     armed = false;
     useNoticeStore().report("老板键无法在窗口失焦时生效", e);
@@ -81,7 +140,7 @@ async function apply(gen: number, spec: string | null, recording: boolean): Prom
     return;
   }
   if (gen !== generation) {
-    await unregister(next);
+    await releaseOwn(next, shortcutApi);
     return;
   }
   registered = next;

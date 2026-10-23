@@ -2076,6 +2076,22 @@ function syncPdfFrame() {
   });
 }
 
+/** 原生已经在画 PDF。去掉画布回调，避免阅读器再光栅同一页。 */
+function stripPdfPaint(book: { sections?: { load?: () => Promise<unknown> }[] }) {
+  for (const section of book.sections ?? []) {
+    const load = section.load;
+    if (!load) continue;
+    section.load = async () => {
+      const page = await load();
+      if (page && typeof page === "object" && "onZoom" in page) {
+        const { onZoom: _omit, ...rest } = page as { onZoom?: unknown };
+        return rest;
+      }
+      return page;
+    };
+  }
+}
+
 function startPdf(path: string) {
   const bridge = pdfBridge();
   if (!bridge) return;
@@ -2184,6 +2200,7 @@ onMounted(async () => {
       book.transformTarget?.addEventListener("data", (ev: Event & { detail?: { data?: unknown } }) => {
         if (typeof ev.detail?.data === "string") ev.detail.data = ev.detail.data.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
       });
+      if (pdfBook && pdfBridge()) stripPdfPaint(book);
       await view.open(book);
     }
     info.value = [textOf(view.book.metadata?.title) || title.value, textOf(view.book.metadata?.author)].filter(Boolean).join("\n");
@@ -2249,8 +2266,11 @@ onMounted(async () => {
     }
     // PDF 的进度记的是原生页码（pdf:N），阅读器认不得，交给它会直接报错
     const lastLocation = local?.cfi && !local.cfi.startsWith("pdf:") ? local.cfi : "";
-    if (lastLocation) await view.init({ lastLocation });
-    else await view.init({ showTextStart: true });
+    // 有 PdfTiles 时不 init：固定版式会把同一页再画进 WebView。目录和进度仍用上面打开的文档。
+    if (!(pdfBook && pdfBridge())) {
+      if (lastLocation) await view.init({ lastLocation });
+      else await view.init({ showTextStart: true });
+    }
     await revealWhenStyled();
     void mobileApi
       .shelfSyncPoint(shelf.vaultId ?? "", shelf.remoteDir, props.id)
@@ -2381,9 +2401,9 @@ async function pdfGoTo(target: string) {
       return;
     }
   } catch {
-    /* 解析不了就交给阅读器 */
+    /* 解析不了就停在当前页。有原生画布时不能再交给固定版式，否则会画第二遍。 */
   }
-  void view?.goTo(target);
+  if (!(pdfBook && pdfBridge())) void view?.goTo(target);
 }
 
 /** 目录和书签按锚点落到原生页，不再用整本书的进度去估算页码 */
@@ -2585,6 +2605,10 @@ async function indexBook() {
 async function goSearchHit(hit: { index: number; offset: number }) {
   sheet.value = "";
   chrome.value = false;
+  if (pdfBook && pdfBridge()) {
+    pdfBridge()?.setPage(hit.index);
+    return;
+  }
   if (!pdfBook && nativeBridge() && !webChapters.has(hit.index)) {
     nativeFollow = false;
     await openAtOffset(hit.index, hit.offset);

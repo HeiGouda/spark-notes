@@ -3,8 +3,10 @@
 use crate::vault::{atomic_write, atomic_write_bytes};
 use crate::webdav::{Dav, RemoteEntry};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BOOK_EXTS: [&str; 5] = ["epub", "txt", "mobi", "azw3", "pdf"];
@@ -20,6 +22,9 @@ pub struct LocalBook {
     pub added_ms: u64,
     /// import：手机导入的；cloud：从云端下载的
     pub origin: String,
+    /// 这本对应的云端文件名。下载因同名另存为「名字 (2)」时，这里仍是云端原来的文件名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -122,7 +127,7 @@ fn add_book(base: &Path, name: &str, bytes: &[u8], origin: &str) -> Result<Local
     let dir = file_dir(base, &id);
     fs::create_dir_all(&dir).map_err(|e| format!("创建书籍目录失败：{e}"))?;
     atomic_write_bytes(&dir.join(&name), bytes)?;
-    let book = LocalBook { id, name, size: bytes.len() as u64, added_ms: now_ms(), origin: origin.to_string() };
+    let book = LocalBook { id, name, size: bytes.len() as u64, added_ms: now_ms(), origin: origin.to_string(), cloud_name: None };
     books.push(book.clone());
     save(base, &books)?;
     Ok(book)
@@ -416,6 +421,45 @@ pub fn newer_point(local: Option<ReadPoint>, cloud: Option<ReadPoint>) -> Option
     }
 }
 
+/// 只有云端的 `updated_ms` 更大才算云端更新。相等时用本地。
+pub fn cloud_is_newer(local: Option<&ReadPoint>, cloud: Option<&ReadPoint>) -> bool {
+    match (local, cloud) {
+        (Some(a), Some(b)) => b.updated_ms > a.updated_ms,
+        (None, Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// 云端目录里有没有这个文件名。「名字 (2)」和原名不是同一本。
+pub fn remote_has_name(books: &[CloudBook], name: &str) -> bool {
+    books.iter().any(|b| b.name == name)
+}
+
+/// 改一本书在本机书架上的文件名。别的书不动。
+pub fn rename_local(base: &Path, id: &str, new_name: &str) -> Result<LocalBook, String> {
+    if new_name.is_empty() || new_name.contains('/') || new_name.contains('\\') || new_name == "." || new_name == ".." {
+        return Err("书名不对".into());
+    }
+    let mut books = load(base)?;
+    if books.iter().any(|b| b.id != id && b.name == new_name) {
+        return Err(format!("本机已有同名文件：{new_name}"));
+    }
+    let book = books.iter_mut().find(|b| b.id == id).ok_or("书架上没有这本书")?;
+    if book.name == new_name {
+        return Ok(book.clone());
+    }
+    let old = file_dir(base, id).join(&book.name);
+    let new_path = file_dir(base, id).join(new_name);
+    fs::rename(&old, &new_path).map_err(|e| format!("重命名书籍失败：{e}"))?;
+    book.name = new_name.to_string();
+    let out = book.clone();
+    if let Err(e) = save(base, &books) {
+        let _ = fs::rename(&new_path, &old);
+        return Err(e);
+    }
+    Ok(out)
+}
+
 /// 把一本书的进度合进云端的 progress.json，其他书的记录保留
 pub fn merge_progress_json(raw: &str, name: &str, point: &ReadPoint) -> Result<String, String> {
     let mut map: std::collections::BTreeMap<String, ReadPoint> =
@@ -424,15 +468,118 @@ pub fn merge_progress_json(raw: &str, name: &str, point: &ReadPoint) -> Result<S
     serde_json::to_string_pretty(&map).map_err(|e| e.to_string())
 }
 
+/// 云端 progress.json 不存在。超时、401 和其他失败不能当成这个。
+pub fn progress_file_missing(err: &str) -> bool {
+    err.contains("HTTP 404")
+}
+
+/// 下载 progress.json。404 是空文件；其他错误原样向上，调用方不得 PUT。
+pub fn read_progress_body(result: Result<Vec<u8>, String>) -> Result<String, String> {
+    match result {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(err) if progress_file_missing(&err) => Ok(String::new()),
+        Err(err) => Err(format!("读取云端阅读进度失败：{err}")),
+    }
+}
+
+/// 准备要写回的 progress.json。`Ok(None)` 表示云端这本更新，不要 PUT。损坏的 JSON 会报错。
+pub fn prepare_progress_put(result: Result<Vec<u8>, String>, name: &str, point: &ReadPoint) -> Result<Option<String>, String> {
+    let raw = read_progress_body(result)?;
+    if !raw.trim().is_empty() {
+        let map: std::collections::BTreeMap<String, ReadPoint> = serde_json::from_str(&raw).map_err(|e| format!("云端阅读进度损坏：{e}"))?;
+        if let Some(cloud) = map.get(name) {
+            if cloud.updated_ms > point.updated_ms {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(merge_progress_json(&raw, name, point)?))
+}
+
+/// 记下这本对应哪个云端文件名。上传成功或下载完成后调用。
+pub fn set_cloud_name(base: &Path, id: &str, cloud_name: &str) -> Result<LocalBook, String> {
+    let mut books = load(base)?;
+    let book = books.iter_mut().find(|b| b.id == id).ok_or("书架上没有这本书")?;
+    book.cloud_name = Some(cloud_name.to_string());
+    let out = book.clone();
+    save(base, &books)?;
+    Ok(out)
+}
+
+/// 云端这个文件名对应的本机书。另存为「名字 (2)」靠 `cloud_name` 对上，不能把同名导入当成它。
+pub fn local_for_cloud<'a>(local: &'a [LocalBook], cloud_name: &str) -> Option<&'a LocalBook> {
+    if let Some(book) = local.iter().find(|b| b.cloud_name.as_deref() == Some(cloud_name)) {
+        return Some(book);
+    }
+    local.iter().find(|b| b.origin == "cloud" && b.cloud_name.is_none() && b.name == cloud_name)
+}
+
+/// 电脑端云端列表：已在书架只认实际对上的那一本。
+pub fn cloud_books_for_desk(entries: &[RemoteEntry], local: &[LocalBook]) -> Vec<CloudBook> {
+    let mut books = cloud_books(entries, &[]);
+    for book in &mut books {
+        book.local_id = local_for_cloud(local, &book.name).map(|b| b.id.clone());
+    }
+    books
+}
+
+/// 关书时合并进度用的云端文件名。同名导入、以及另存为「名字 (2)」的下载，都不写到另一本上。
+pub fn cloud_progress_name(book: &LocalBook) -> Option<&str> {
+    match book.cloud_name.as_deref() {
+        Some(linked) if linked == book.name => Some(book.name.as_str()),
+        Some(_) => None,
+        None if book.origin == "cloud" => Some(book.name.as_str()),
+        None => None,
+    }
+}
+
+/// 书架云端目录。拒绝 `.`、`..` 和空段，避免 `../` 写进笔记目录。空字符串由调用方换成默认目录。
+pub fn validate_books_dir(dir: &str) -> Result<(), String> {
+    if dir.split(['/', '\\']).any(|part| part.is_empty() || part == "." || part == "..") {
+        return Err("云端目录不能包含 .、.. 或空段".into());
+    }
+    Ok(())
+}
+
+fn cancel_set() -> &'static Mutex<HashSet<String>> {
+    static CELL: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn mark_cancel(id: &str) -> Result<(), String> {
+    cancel_set().lock().map_err(|_| "上传状态锁损坏".to_string())?.insert(id.to_string());
+    Ok(())
+}
+
+pub(crate) fn clear_cancel(id: &str) -> Result<(), String> {
+    cancel_set().lock().map_err(|_| "上传状态锁损坏".to_string())?.remove(id);
+    Ok(())
+}
+
+pub(crate) fn is_cancelled(id: &str) -> Result<bool, String> {
+    Ok(cancel_set().lock().map_err(|_| "上传状态锁损坏".to_string())?.contains(id))
+}
+
+/// 本机删除失败时拿掉取消标记。删成了才留着，用来停掉还没传完的上传。
+pub(crate) fn release_cancel_if_failed(id: &str, remove: Result<(), String>) -> Result<(), String> {
+    if remove.is_err() {
+        clear_cancel(id)?;
+    }
+    remove
+}
+
+/// 同名另存为「名字 (2)」，保留刚下到的字节。
 pub fn save_download(base: &Path, name: &str, bytes: &[u8]) -> Result<LocalBook, String> {
     if book_ext(name).filter(|e| readable(e)).is_none() {
         return Err(format!("还不能下载：{name}"));
     }
-    if let Some(existing) = load(base)?.into_iter().find(|b| b.name == name) {
-        return Ok(existing);
-    }
     add_book(base, name, bytes, "cloud")
 }
+
+/// 电脑端书架命令。书仍放在应用数据目录的同一套书架里，云端账号用笔记库的 WebDAV 凭据，不用手机的 `Spark:mobile:{id}`。
+#[cfg(not(target_os = "android"))]
+#[path = "shelf_desk.rs"]
+pub mod desk;
 
 #[cfg(target_os = "android")]
 pub mod commands {
@@ -559,7 +706,7 @@ pub mod commands {
             match plan_upload(&book.name, &remote, &mode) {
                 UploadPlan::Conflict { size, modified } => Ok(UploadOutcome { done: false, name: book.name, size, modified }),
                 UploadPlan::Put { .. } => {
-                    let name = upload_book(&dav, &book.name, &bytes, &remote, &mode, &stamp())?;
+                    let name = upload_book(&dav, &book.name, &bytes, &remote, &mode, &stamp(), &|| Ok(false))?;
                     Ok(UploadOutcome { done: true, name, size: 0, modified: String::new() })
                 }
             }
@@ -589,6 +736,10 @@ pub mod commands {
             let bytes = dav.get_with_progress(&rel, &|done, total| {
                 let _ = on_progress.send(DownloadProgress { done, total });
             })?;
+            // 手机上同名就是已经下过的那本，不另存一份
+            if let Some(existing) = list_local(&base)?.into_iter().find(|b| b.name == name) {
+                return Ok(existing);
+            }
             save_download(&base, &name, &bytes)
         })
         .await
@@ -852,19 +1003,56 @@ pub mod commands {
     }
 }
 
-/// 上传一本书。overwrite 时先把云端旧文件移进回收站。
-pub fn upload_book(dav: &dyn Dav, name: &str, bytes: &[u8], remote: &[CloudBook], mode: &str, stamp: &str) -> Result<String, String> {
+fn restore_trashed(dav: &dyn Dav, trashed: &str, original: &str) -> Result<(), String> {
+    dav.move_to(trashed, original).map_err(|e| format!("旧文件没能从回收站移回：{e}"))
+}
+
+/// 上传一本书。overwrite 时先把云端旧文件移进回收站；PUT 失败或这时取消，再移回去。
+/// PUT 已经成功就留下新文件。`cancelled` 在破坏性步骤之前，以及旧文件进回收站之后、PUT 之前各看一次。
+pub fn upload_book(
+    dav: &dyn Dav,
+    name: &str,
+    bytes: &[u8],
+    remote: &[CloudBook],
+    mode: &str,
+    stamp: &str,
+    cancelled: &dyn Fn() -> Result<bool, String>,
+) -> Result<String, String> {
+    if cancelled()? {
+        return Err("上传已取消".into());
+    }
     match plan_upload(name, remote, mode) {
         UploadPlan::Conflict { .. } => Err("云端已有同名文件".into()),
         UploadPlan::Put { name: target } => {
-            if mode == "overwrite" && remote.iter().any(|b| b.name == name) {
-                let rel = remote.iter().find(|b| b.name == name).map(|b| b.rel.clone()).unwrap_or(name.to_string());
+            let overwritten = mode == "overwrite" && remote.iter().any(|b| b.name == name);
+            if overwritten {
+                if cancelled()? {
+                    return Err("上传已取消".into());
+                }
+                let rel = remote.iter().find(|b| b.name == name).map(|b| b.rel.clone()).unwrap_or_else(|| name.to_string());
+                let trashed = trash_rel(&rel, stamp);
                 dav.ensure_dir(".spark-trash")?;
-                dav.move_to(&rel, &trash_rel(&rel, stamp))?;
+                dav.move_to(&rel, &trashed)?;
+                if cancelled()? {
+                    restore_trashed(dav, &trashed, &rel)?;
+                    return Err("上传已取消".into());
+                }
+                dav.ensure_root()?;
+                if let Err(e) = dav.put(&target, bytes) {
+                    if let Err(back) = restore_trashed(dav, &trashed, &rel) {
+                        return Err(format!("{e}（{back}）"));
+                    }
+                    return Err(e);
+                }
+                Ok(target)
+            } else {
+                if cancelled()? {
+                    return Err("上传已取消".into());
+                }
+                dav.ensure_root()?;
+                dav.put(&target, bytes)?;
+                Ok(target)
             }
-            dav.ensure_root()?;
-            dav.put(&target, bytes)?;
-            Ok(target)
         }
     }
 }
@@ -978,7 +1166,7 @@ mod tests {
             entry("封面.png", false, 3),
             entry("深入理解计算机系统.pdf", false, 30),
         ];
-        let local = vec![LocalBook { id: "1".into(), name: "人类简史.epub".into(), size: 10, added_ms: 1, origin: "cloud".into() }];
+        let local = vec![LocalBook { id: "1".into(), name: "人类简史.epub".into(), size: 10, added_ms: 1, origin: "cloud".into(), cloud_name: None }];
         let books = cloud_books(&entries, &local);
         assert_eq!(books.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["三体.epub", "人类简史.epub", "深入理解计算机系统.pdf"]);
         assert_eq!(books.iter().find(|b| b.name == "人类简史.epub").unwrap().local_id.as_deref(), Some("1"));
@@ -990,12 +1178,156 @@ mod tests {
         let remote = cloud_books(&[entry("三体.epub", false, 18)], &[]);
         assert!(matches!(plan_upload("三体.epub", &remote, "check"), UploadPlan::Conflict { size: 18, .. }));
         let dav = MemDav { files: RefCell::new(BTreeMap::from([("三体.epub".into(), b"old".to_vec())])) };
-        let written = upload_book(&dav, "三体.epub", b"new", &remote, "overwrite", "2026-10-09/153000").unwrap();
+        let written = upload_book(&dav, "三体.epub", b"new", &remote, "overwrite", "2026-10-09/153000", &|| Ok(false)).unwrap();
         assert_eq!(written, "三体.epub");
         assert_eq!(dav.get("三体.epub").unwrap(), b"new");
         assert_eq!(dav.get(".spark-trash/2026-10-09/153000/三体.epub").unwrap(), b"old");
-        let renamed = upload_book(&dav, "三体.epub", b"copy", &cloud_books(&dav.list().unwrap(), &[]), "rename", "x").unwrap();
+        let renamed = upload_book(&dav, "三体.epub", b"copy", &cloud_books(&dav.list().unwrap(), &[]), "rename", "x", &|| Ok(false)).unwrap();
         assert_eq!(renamed, "三体 (2).epub");
+    }
+
+    struct ScriptDav {
+        files: RefCell<BTreeMap<String, Vec<u8>>>,
+        /// 对原文件名的 PUT 前几次失败
+        fail_puts: RefCell<u32>,
+    }
+
+    impl Dav for ScriptDav {
+        fn list(&self) -> Result<Vec<RemoteEntry>, String> {
+            Ok(self.files.borrow().iter().map(|(k, v)| entry(k, false, v.len() as u64)).collect())
+        }
+        fn get(&self, rel: &str) -> Result<Vec<u8>, String> {
+            self.files.borrow().get(rel).cloned().ok_or_else(|| "没有".into())
+        }
+        fn put(&self, rel: &str, bytes: &[u8]) -> Result<String, String> {
+            if rel == "三体.epub" {
+                let mut left = self.fail_puts.borrow_mut();
+                if *left > 0 {
+                    *left -= 1;
+                    return Err("上传失败：超时".into());
+                }
+            }
+            self.files.borrow_mut().insert(rel.into(), bytes.to_vec());
+            Ok(String::new())
+        }
+        fn delete(&self, rel: &str) -> Result<(), String> {
+            self.files.borrow_mut().remove(rel);
+            Ok(())
+        }
+        fn ensure_dir(&self, _rel: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn move_to(&self, from: &str, to: &str) -> Result<(), String> {
+            let bytes = self.get(from)?;
+            self.put(to, &bytes)?;
+            self.delete(from)
+        }
+    }
+
+    #[test]
+    fn overwrite_put_failure_or_cancel_restores_old_file() {
+        let remote = cloud_books(&[entry("三体.epub", false, 3)], &[]);
+        let dav = ScriptDav { files: RefCell::new(BTreeMap::from([("三体.epub".into(), b"old".to_vec())])), fail_puts: RefCell::new(1) };
+        let err = upload_book(&dav, "三体.epub", b"new", &remote, "overwrite", "2026-10-09/153000", &|| Ok(false)).unwrap_err();
+        assert!(err.contains("超时"), "{err}");
+        assert_eq!(dav.get("三体.epub").unwrap(), b"old");
+        assert!(dav.get(".spark-trash/2026-10-09/153000/三体.epub").is_err());
+
+        let dav = ScriptDav { files: RefCell::new(BTreeMap::from([("三体.epub".into(), b"old".to_vec())])), fail_puts: RefCell::new(0) };
+        let calls = RefCell::new(0u32);
+        let err = upload_book(&dav, "三体.epub", b"new", &remote, "overwrite", "2026-10-09/153000", &|| {
+            let mut n = calls.borrow_mut();
+            *n += 1;
+            Ok(*n >= 3)
+        })
+        .unwrap_err();
+        assert!(err.contains("已取消"), "{err}");
+        assert_eq!(dav.get("三体.epub").unwrap(), b"old");
+        assert!(dav.get(".spark-trash/2026-10-09/153000/三体.epub").is_err());
+    }
+
+    #[test]
+    fn progress_download_errors_are_not_an_empty_file() {
+        let point = ReadPoint { cfi: "local".into(), fraction: 0.2, updated_ms: 10, section: None, char_offset: None };
+        let missing = prepare_progress_put(Err("下载失败：HTTP 404".into()), "三体.epub", &point).unwrap().unwrap();
+        assert!(missing.contains("三体.epub"));
+        assert!(missing.contains("local"));
+        for err in ["下载失败：账号或密码不正确（HTTP 401）", "下载失败：Connection timed out", "下载失败：HTTP 500"] {
+            assert!(prepare_progress_put(Err(err.into()), "三体.epub", &point).is_err(), "{err}");
+        }
+        assert!(prepare_progress_put(Ok(b"{".to_vec()), "三体.epub", &point).unwrap_err().contains("损坏"));
+        let newer = prepare_progress_put(
+            Ok(r#"{"三体.epub":{"cfi":"cloud","fraction":0.8,"updatedMs":20}}"#.as_bytes().to_vec()),
+            "三体.epub",
+            &point,
+        )
+        .unwrap();
+        assert!(newer.is_none());
+        let older = prepare_progress_put(
+            Ok(r#"{"另一本.epub":{"cfi":"x","fraction":0.1,"updatedMs":1},"三体.epub":{"cfi":"old","fraction":0.1,"updatedMs":5}}"#.as_bytes().to_vec()),
+            "三体.epub",
+            &point,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(older.contains("另一本.epub"));
+        assert!(older.contains("local"));
+        assert!(!older.contains("\"cfi\": \"old\"") && !older.contains("\"cfi\":\"old\""));
+    }
+
+    #[test]
+    fn download_same_name_keeps_bytes_and_does_not_alias_import() {
+        let dir = std::env::temp_dir().join(format!("spark-shelf-dl-{}", now_ms()));
+        let _ = fs::remove_dir_all(&dir);
+        let imported = import_bytes(&dir, "三体.epub", b"local-import").unwrap();
+        let downloaded = save_download(&dir, "三体.epub", b"from-cloud").unwrap();
+        assert_eq!(downloaded.name, "三体 (2).epub");
+        assert_ne!(downloaded.id, imported.id);
+        assert_eq!(fs::read(book_file(&dir, &downloaded.id).unwrap().1).unwrap(), b"from-cloud");
+        assert_eq!(fs::read(book_file(&dir, &imported.id).unwrap().1).unwrap(), b"local-import");
+        set_cloud_name(&dir, &downloaded.id, "三体.epub").unwrap();
+        let local = list_local(&dir).unwrap();
+        let linked = local_for_cloud(&local, "三体.epub").unwrap();
+        assert_eq!(linked.id, downloaded.id);
+        assert_eq!(linked.name, "三体 (2).epub");
+        let listed = cloud_books_for_desk(&[entry("三体.epub", false, 10)], &local);
+        assert_eq!(listed.iter().find(|b| b.name == "三体.epub").unwrap().local_id.as_deref(), Some(downloaded.id.as_str()));
+        assert!(cloud_progress_name(&imported).is_none());
+        assert!(cloud_progress_name(local_for_cloud(&local, "三体.epub").unwrap()).is_none());
+        let uploaded = LocalBook {
+            id: "up".into(),
+            name: "三体.epub".into(),
+            size: 1,
+            added_ms: 1,
+            origin: "import".into(),
+            cloud_name: Some("三体.epub".into()),
+        };
+        assert_eq!(cloud_progress_name(&uploaded), Some("三体.epub"));
+        let only_import = cloud_books_for_desk(&[entry("三体.epub", false, 12)], std::slice::from_ref(&imported));
+        assert!(only_import[0].local_id.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn books_dir_rejects_dot_segments() {
+        assert!(validate_books_dir("spark-books").is_ok());
+        assert!(validate_books_dir("书架/2026").is_ok());
+        for bad in ["..", ".", "../笔记", "spark-books/../笔记", "a//b", "a/", "/a", "a/.", "a/..", r"a\..\笔记"] {
+            assert!(validate_books_dir(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn failed_remove_clears_cancel_so_upload_can_retry() {
+        let id = format!("cancel-{}", now_ms());
+        mark_cancel(&id).unwrap();
+        let err = release_cancel_if_failed(&id, Err("删除书籍失败：忙".into())).unwrap_err();
+        assert!(err.contains("忙"));
+        assert!(!is_cancelled(&id).unwrap());
+        mark_cancel(&id).unwrap();
+        release_cancel_if_failed(&id, Ok(())).unwrap();
+        assert!(is_cancelled(&id).unwrap());
+        clear_cancel(&id).unwrap();
     }
 
     #[test]
@@ -1008,5 +1340,32 @@ mod tests {
         assert!(merged.contains("另一本.epub"));
         assert!(merged.contains("三体.epub"));
         assert!(merged.contains("local"));
+        assert!(cloud_is_newer(Some(&local), Some(&cloud)));
+        assert!(!cloud_is_newer(Some(&cloud), Some(&local)));
+        assert!(!cloud_is_newer(Some(&local), Some(&local)));
+        assert!(cloud_is_newer(None, Some(&cloud)));
+        assert!(!cloud_is_newer(Some(&local), None));
+    }
+
+    #[test]
+    fn remote_name_match_is_exact() {
+        let remote = cloud_books(&[entry("三体.epub", false, 1), entry("三体 (2).epub", false, 1)], &[]);
+        assert!(remote_has_name(&remote, "三体.epub"));
+        assert!(remote_has_name(&remote, "三体 (2).epub"));
+        assert!(!remote_has_name(&remote, "三体 (3).epub"));
+    }
+
+    #[test]
+    fn rename_local_only_changes_that_book() {
+        let base = std::env::temp_dir().join(format!("spark-shelf-rename-{}", now_ms()));
+        let _ = fs::remove_dir_all(&base);
+        let book = import_bytes(&base, "三体.epub", b"hello").unwrap();
+        let other = import_bytes(&base, "另一本.epub", b"x").unwrap();
+        let renamed = rename_local(&base, &book.id, "三体 (2).epub").unwrap();
+        assert_eq!(renamed.name, "三体 (2).epub");
+        assert_eq!(book_file(&base, &book.id).unwrap().0.name, "三体 (2).epub");
+        assert!(file_dir(&base, &book.id).join("三体 (2).epub").is_file());
+        assert_eq!(book_file(&base, &other.id).unwrap().0.name, "另一本.epub");
+        let _ = fs::remove_dir_all(&base);
     }
 }

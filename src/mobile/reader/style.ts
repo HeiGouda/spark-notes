@@ -25,7 +25,66 @@ export const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
   纯黑: { bg: "#000000", fg: "#d0d0d0", fg2: "#B8B8BE", muted: "#7A7A82", line: "#1E1E22", lineStrong: "#2C2C32", chrome: "#0D0D0F", hover: "rgba(255, 255, 255, .06)", accent: "#D9A55B", accentSoft: "rgba(217, 165, 91, .14)", dark: true },
 };
 
+/** 只挂在阅读工具栏和阅读状态栏上，不写到应用根节点，笔记窗口的主题不变。 */
+export function readerChromeVars(p: ReaderPalette): Record<string, string> {
+  return {
+    "--paper": p.bg,
+    "--ink": p.fg,
+    "--ink-2": p.fg2,
+    "--muted": p.muted,
+    "--line": p.line,
+    "--line-strong": p.lineStrong,
+    "--chrome": p.chrome,
+    "--hover": p.hover,
+    "--accent": p.accent,
+    "--accent-soft": p.accentSoft,
+  };
+}
+
+/** 手机阅读的行距。电脑阅读用 DESK_LEADING，不跟这三档共用。 */
 export const LEADING = { 紧凑: "1.5", 标准: "1.8", 宽松: "2.2" } as const;
+
+/**
+ * 电脑阅读的三档行距。设置里只有这三档。
+ * 元素选择器上的 !important 压不过书里带类名或写在行内的行距，排版时再写进行内样式。
+ * 手机阅读不使用这组数。
+ */
+export const DESK_LEADING = { 紧凑: "1.45", 标准: "1.8", 宽松: "2.4" } as const;
+
+/** 上一版三档曾经按这些倍数存下来。仍落到原来的那一档。 */
+const OLD_DESK_LEADING: Record<string, keyof typeof DESK_LEADING> = {
+  "1.35": "紧凑",
+  "1.9": "标准",
+  "2.7": "宽松",
+};
+
+/**
+ * 电脑阅读的三档页边距，是正文栏最大宽度（px），在阅读区里居中。窄是较宽的一栏。
+ * 手机仍是 4% / 7% / 12%，不使用这组数。
+ */
+export const DESK_MARGIN = { 窄: 920, 标准: 680, 宽: 520 } as const;
+
+/** 上下留白。页边距三档只改栏宽。沿用原先「标准」在 780px 栏上的上下留白。 */
+export const DESK_BLOCK_MARGIN = 70;
+
+/** 行距只有紧凑、标准、宽松。旧的自由倍数和上一版三档落到最接近的一档，对不上时用标准。 */
+export function deskLeadingTier(raw: unknown): keyof typeof DESK_LEADING {
+  if (typeof raw === "string" && raw in DESK_LEADING) return raw as keyof typeof DESK_LEADING;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(n)) return "标准";
+  const old = OLD_DESK_LEADING[String(n)];
+  if (old) return old;
+  let best: keyof typeof DESK_LEADING = "标准";
+  let dist = Number.POSITIVE_INFINITY;
+  for (const key of Object.keys(DESK_LEADING) as (keyof typeof DESK_LEADING)[]) {
+    const d = Math.abs(n - Number(DESK_LEADING[key]));
+    if (d < dist) {
+      dist = d;
+      best = key;
+    }
+  }
+  return best;
+}
 
 /**
  * 很多安卓手机只自带一套中文黑体，没有宋体、楷体，所以这两种字体打包在安装包里（只含 GB2312 的常用字，
@@ -43,6 +102,10 @@ export function isReaderFont(value: unknown): value is ReaderFont {
   return typeof value === "string" && value in FONT;
 }
 
+export function isReaderTheme(value: unknown): value is ReaderTheme {
+  return typeof value === "string" && value in READER_THEMES;
+}
+
 /** 打包的字体文件地址（绝对地址：书页在 blob: 的 iframe 里，相对地址找不到） */
 export interface FontFiles {
   serif: string;
@@ -58,19 +121,87 @@ function fontFaces(files: FontFiles): string {
 
 /**
  * 书自带的样式常给段落写死行距和字体，只改 body 不起作用，所以正文元素都带 !important。
+ * 带类名或写在行内的行距仍可能更优先，电脑端排版时再把行距写进行内样式。
  * 底色写在 html 和 body 上，阅读器四周的留白取的是这个颜色。
  */
-export function readerCss(o: { palette: ReaderPalette; size: number; leading: keyof typeof LEADING; font: ReaderFont; files?: FontFiles }): string {
+function lineHeightOf(leading: keyof typeof LEADING | number, desk?: boolean): string {
+  if (typeof leading === "number") return DESK_LEADING[deskLeadingTier(leading)];
+  return (desk ? DESK_LEADING : LEADING)[leading];
+}
+
+const LEADING_SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "TEMPLATE", "SVG", "IMG", "VIDEO", "CANVAS", "PICTURE", "AUDIO", "IFRAME", "OBJECT", "BR", "WBR", "HR"]);
+
+function hasDirectText(el: Element): boolean {
+  for (const node of el.childNodes) {
+    if (node.nodeType === 3 && (node.textContent ?? "").trim()) return true;
+  }
+  return false;
+}
+
+function paintLineHeight(el: Element, value: string) {
+  const style = (el as HTMLElement).style;
+  if (!style || typeof style.setProperty !== "function") return;
+  style.setProperty("line-height", value, "important");
+}
+
+/**
+ * 把电脑端行距写进正文元素的行内样式。样式表里的元素选择器压不过书中带 !important 的类名和行内样式。
+ * 只有直接写着字的元素才改，包着图片、没有字的容器保持原样。
+ */
+export function applyDeskLineHeight(doc: Document, leading: string): void {
+  const value = DESK_LEADING[deskLeadingTier(leading)];
+  if (doc.documentElement) paintLineHeight(doc.documentElement, value);
+  if (doc.body) paintLineHeight(doc.body, value);
+  if (!doc.body) return;
+  for (const el of doc.body.querySelectorAll("*")) {
+    if (LEADING_SKIP.has(el.tagName)) continue;
+    if (el.closest("svg, script, style")) continue;
+    if (!hasDirectText(el)) continue;
+    paintLineHeight(el, value);
+  }
+}
+
+/**
+ * 电书协竖排书在根上标 `vrtl`，悬挂缩进写在 `padding-top`。
+ * 电脑改成横排后若类名还在，负的 `text-indent` 会把行首的图拖进上一栏。
+ * 换成书里已有的横排类 `hltr`。竖排书常另写 `dir=rtl`，留下会整页翻到视口外，所以只在原来是竖排时改成 ltr。
+ */
+export function useHorizontalBookClass(doc: Document): void {
+  const root = doc.documentElement;
+  const body = doc.body;
+  if (!root) return;
+  const hadVerticalClass = root.classList.contains("vrtl") || !!body?.classList.contains("vrtl");
+  const mode = body ? doc.defaultView?.getComputedStyle(body).writingMode ?? "" : "";
+  const vertical = hadVerticalClass || mode.startsWith("vertical");
+  for (const el of [root, body]) {
+    if (!el?.classList.contains("vrtl")) continue;
+    el.classList.remove("vrtl");
+    if (!el.classList.contains("hltr")) el.classList.add("hltr");
+  }
+  if (!vertical) return;
+  root.classList.add("spark-horizontal");
+  for (const el of [root, body]) {
+    if (el && (el.getAttribute("dir") || "").toLowerCase() === "rtl") el.setAttribute("dir", "ltr");
+  }
+}
+
+export function readerCss(o: { palette: ReaderPalette; size: number; leading: keyof typeof LEADING | number; font: ReaderFont; files?: FontFiles; horizontal?: boolean; desk?: boolean }): string {
   const { bg, fg, accent } = o.palette;
   const text = "p, div, li, blockquote, dd, dt, td, th, span, a, em, strong, i, b, h1, h2, h3, h4, h5, h6";
   const family = FONT[o.font];
+  const leading = lineHeightOf(o.leading, o.desk);
   return [
     o.files && family ? fontFaces(o.files) : "",
     `html, body { background: ${bg} !important; color: ${fg} !important; }`,
+    // 电脑端可重排的书强制横排，压过书里的 vertical-rl。手机端不传，竖排书仍按书自己的方向
+    o.horizontal ? ".spark-horizontal, .spark-horizontal body { direction: ltr !important; }" : "",
+    o.horizontal ? "html, body, body * { writing-mode: horizontal-tb !important; }" : "",
+    // 根上若仍是 vrtl，竖排悬挂缩进会把项目符号拖进上一页
+    o.horizontal ? ".vrtl [class*='indent'] { text-indent: 0 !important; padding-top: 0 !important; }" : "",
     // 只许单指拖动，不许双指缩放（缩放后翻页和分页的位置都会错）
     `html { touch-action: pan-x pan-y !important; }`,
-    `body { font-size: ${o.size}px !important; line-height: ${LEADING[o.leading]} !important; }`,
-    `${text} { line-height: ${LEADING[o.leading]} !important; color: inherit !important; background-color: transparent !important; }`,
+    `body { font-size: ${o.size}px !important; line-height: ${leading} !important; }`,
+    `${text} { line-height: ${leading} !important; color: inherit !important; background-color: transparent !important; }`,
     `p, li, blockquote { font-size: 1em !important; }`,
     // 书里常把标题写成固定像素，只放大正文时标题不动。按正文字号的倍数压过去，和原生排版一致
     `h1 { font-size: 1.5em !important; } h2 { font-size: 1.35em !important; } h3 { font-size: 1.22em !important; } h4 { font-size: 1.12em !important; } h5, h6 { font-size: 1.05em !important; }`,

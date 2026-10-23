@@ -4,13 +4,17 @@ import Icon from "./Icon.vue";
 import { useEditorStore } from "../stores/editor";
 import { useTabsStore } from "../stores/tabs";
 import { useNoticeStore } from "../stores/notice";
+import { useReadingStore } from "../stores/reading";
 import { useDiagramStore } from "../stores/diagram";
 import { DOC_LABEL } from "../lib/doctype";
+import { READER_THEMES, readerChromeVars } from "../mobile/reader/style";
 
 const editorStore = useEditorStore();
 const diagram = useDiagramStore();
 const tabs = useTabsStore();
 const notice = useNoticeStore();
+const reading = useReadingStore();
+const readChrome = computed(() => readerChromeVars(READER_THEMES[reading.readerTheme]));
 
 function hhmm(ms: number) {
   const d = new Date(ms);
@@ -30,8 +34,16 @@ const saveText = computed(() => {
 </script>
 
 <template>
-  <footer class="statusbar">
-    <template v-if="tabs.active && tabs.active.kind !== 'note'">
+  <footer class="statusbar" :style="reading.showingBook ? readChrome : undefined">
+    <template v-if="reading.showingBook">
+      <template v-if="reading.readStatus">
+        <span class="sb">{{ reading.readStatus.chapter || "正文" }}</span>
+        <span v-if="reading.readStatus.paged && reading.readStatus.page" class="sb">{{ reading.readStatus.page }}</span>
+        <span v-if="reading.readStatus.place" class="sb">{{ reading.readStatus.place }}</span>
+        <span class="sb">{{ reading.readStatus.percent }}</span>
+      </template>
+    </template>
+    <template v-else-if="tabs.active && tabs.active.kind !== 'note'">
       <span class="sb">{{ DOC_LABEL[tabs.active.kind] }}</span>
       <span class="sb">{{ diagram.nodes }} 个节点<template v-if="tabs.active.kind === 'flow'"> · {{ diagram.edges }} 条连线</template><template v-if="diagram.selected > 1"> · 已选中 {{ diagram.selected }} 个</template></span>
       <span class="sb">{{ Math.round(diagram.zoom * 100) }}%</span>
@@ -43,7 +55,7 @@ const saveText = computed(() => {
     <span class="sb-flex" />
     <span v-if="notice.error" class="sb err" :title="notice.error" @click="notice.clear()">{{ notice.error }}</span>
     <span v-else-if="notice.info" class="sb info" :title="notice.info" @click="notice.clear()">{{ notice.info }}</span>
-    <template v-if="tabs.active">
+    <template v-if="tabs.active && !reading.showingBook">
       <span class="sb" :class="{ err: tabs.active.status === 'error' }">
         <Icon v-if="tabs.active.status === 'saved'" class="ok" name="check" sm />{{ saveText }}
       </span>

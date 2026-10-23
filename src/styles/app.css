@@ -231,6 +231,8 @@ ul { list-style: none }
 /* 状态栏 */
 .statusbar { flex: none; height: 26px; display: flex; align-items: center; padding: 0 6px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--chrome); user-select: none }
 .sb { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px; white-space: nowrap }
+.sb-btn { border: 0; background: transparent; color: var(--ink-2); cursor: pointer; font: inherit }
+.sb-btn:hover { color: var(--accent) }
 .sb-flex { flex: 1 }
 .sb .ok { color: var(--ok) }
 .sb.err { color: var(--danger); overflow: hidden; text-overflow: ellipsis; max-width: 50%; cursor: pointer }
@@ -615,3 +617,92 @@ ul { list-style: none }
 .ctx-meter .flex { flex: 1 }
 
 @media (max-width: 900px) { .sidebar { display: none } .titlebar.with-sidebar .tb-left { width: auto } }
+
+/* 电脑端书架和阅读，沿用现有工具栏和弹层 */
+.book-shell { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.book-stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex }
+.book-toolbar { overflow: visible }
+.book-page { position: relative; flex: 1; min-width: 0; min-height: 0; outline: none; background: var(--paper) }
+.book-page.has-sides { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); align-items: center }
+.book-page.has-sides .book-host { grid-column: 2; grid-row: 1; min-width: 0 }
+.book-side { position: relative; grid-row: 1; z-index: 8; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-btn); background: var(--paper); color: var(--ink-2); cursor: pointer }
+.book-side .ico { width: 14px; height: 14px }
+.book-side:hover:not(:disabled) { border-color: var(--accent); color: var(--accent) }
+.book-side:disabled { opacity: .4; cursor: default }
+.book-side-prev { grid-column: 1; margin-left: 10px; margin-right: 8px }
+.book-side-next { grid-column: 3; margin-left: 8px; margin-right: 10px }
+.book-toc { position: absolute; z-index: 6; top: 0; bottom: 0; left: 0; width: 280px; max-width: 280px; overflow: auto; border-right: 1px solid var(--line); background: var(--paper); padding: 8px 0 }
+.book-page.has-sides ~ .book-toc { left: 46px }
+.book-toc .toc-item { overflow: hidden }
+.book-toc .menu-item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.book-toc .menu-item .hint { flex: none }
+.book-toolbar .set-pop { left: auto; right: 0 }
+.book-host { height: 100% }
+.book-host.is-pending { visibility: hidden }
+.book-host foliate-view { display: block; height: 100% }
+.book-pan { position: absolute; inset: 0; z-index: 4; cursor: grab; touch-action: none; user-select: none }
+.book-pan.is-grabbing { cursor: grabbing }
+.book-pop { top: 32px; left: 0; max-height: min(70vh, 480px); overflow: auto }
+.toc-pop { min-width: 280px }
+.toc-item.on { background: var(--accent-soft) }
+.set-pop { width: 328px; padding: 4px 0 6px }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px }
+.set-pop .set-row:last-child { border-bottom: 0 }
+.set-label { flex: none; color: var(--ink-2) }
+.set-choice { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-btn); background: var(--chrome) }
+.set-choice button { height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-2); font-size: 12.5px; line-height: 24px; cursor: pointer; white-space: nowrap }
+.set-choice button:hover:not(.is-on) { background: var(--hover); color: var(--ink) }
+.set-choice button.is-on { background: var(--accent-soft); color: var(--accent) }
+.set-step { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-btn); background: var(--chrome) }
+.set-step button { width: 28px; height: 26px; padding: 0; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer }
+.set-step button:hover:not(:disabled) { background: var(--hover); color: var(--accent) }
+.set-step button:disabled { opacity: .35; cursor: default }
+.set-num { min-width: 32px; padding: 0 2px; text-align: center; font: 600 14px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--ink) }
+.set-swatches { display: inline-flex; align-items: center; gap: 10px }
+.set-swatch { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-btn); cursor: pointer }
+.set-swatch.is-on { box-shadow: 0 0 0 1px var(--paper), 0 0 0 3px var(--accent) }
+.set-swatch:focus-visible, .set-choice button:focus-visible, .set-step button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.set-note { margin: 0; padding: 8px 12px 10px; color: var(--muted); font-size: 12.5px; line-height: 1.5 }
+.fb-txt.is-on { border-color: var(--accent); color: var(--accent) }
+.book-find { position: absolute; z-index: 5; top: 8px; right: 8px; width: 340px; padding: 8px; background: var(--paper); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .16) }
+.book-find-row { display: flex; align-items: center; gap: 6px }
+.book-find input { flex: 1; min-width: 0; width: auto; height: 28px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); padding: 0 8px; font: 13px var(--f-ui) }
+.book-find-go, .book-find-x { flex: none; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper); color: var(--ink); font: 13px var(--f-ui); cursor: pointer; white-space: nowrap }
+.book-find-go:hover, .book-find-x:hover { border-color: var(--accent); color: var(--accent) }
+.book-find-n { display: block; margin-top: 4px; font-size: 11.5px; color: var(--muted) }
+.book-hits { list-style: none; max-height: 220px; overflow: auto; margin-top: 4px }
+.book-hits button { width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink-2); font-size: 12px; padding: 4px 6px; border-radius: 4px; cursor: pointer }
+.book-hits button.on, .book-hits button:hover { background: var(--accent-soft); color: var(--ink) }
+.book-hint { position: absolute; z-index: 6; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 10px; border-radius: 4px; background: var(--ink); color: var(--paper); font-size: 13px; pointer-events: none }
+.book-zoom { position: absolute; z-index: 8; inset: 0; display: grid; place-items: center; padding: 24px; border: 0; background: rgba(10, 12, 18, .72); cursor: zoom-out }
+.book-zoom img { max-width: 100%; max-height: 100%; object-fit: contain }
+.book-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; color: var(--danger) }
+.book-error.is-opening { color: var(--muted) }
+.book-note { position: absolute; z-index: 7; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); max-height: 40%; overflow: auto; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .16); color: var(--ink); font-size: 13px; line-height: 1.5 }
+.book-note p { margin: 0 0 8px; white-space: pre-wrap }
+.shelf { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper) }
+.shelf-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow: auto }
+.shelf-bar strong { font-size: 13px; font-weight: 600 }
+.shelf-import { display: inline-flex; align-items: center; justify-content: center; gap: 4px; line-height: 1 }
+.shelf-import .ico { display: block }
+.shelf-reason { font-size: 12px; color: var(--muted); white-space: nowrap }
+.shelf-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 18px 14px; padding: 16px 18px 28px; align-content: start }
+.shelf-card { display: flex; flex-direction: column; align-items: stretch; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit }
+.shelf-cover { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 4px; overflow: hidden; border: 1px solid var(--line) }
+.shelf-cover img { width: 100%; height: 100%; object-fit: cover }
+.shelf-title { display: grid; place-items: center; height: 100%; padding: 12px; text-align: center; font-weight: 600; line-height: 1.35 }
+.shelf-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0, 0, 0, .28) }
+.shelf-meter span { display: block; height: 100%; background: var(--accent) }
+.shelf-badge { position: absolute; top: 6px; left: 6px; padding: 1px 5px; border-radius: 3px; background: rgba(0, 0, 0, .5); color: #fff; font-size: 10px; letter-spacing: .04em }
+.shelf-badge-local { left: auto; right: 6px }
+.shelf-name { margin-top: 6px; font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.shelf-meta { font-size: 11.5px; color: var(--muted) }
+.shelf-empty { grid-column: 1 / -1; padding: 28px 8px; color: var(--muted); font-size: 13px }
+.shelf-cloud { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column }
+.shelf-back { align-self: flex-start; margin: 12px 18px 0 }
+.shelf-cloud .shelf-reason { margin: 8px 18px 0 }
+.shelf-ask { width: 440px; max-width: calc(100vw - 32px); padding: 16px 16px 14px }
+.shelf-ask h3 { font-size: 15px; font-weight: 600; margin-bottom: 8px }
+.shelf-ask p { font-size: 13px; color: var(--ink-2); line-height: 1.5 }
+.shelf-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px }
+

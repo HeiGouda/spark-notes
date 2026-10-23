@@ -1,0 +1,1057 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import Icon from "./Icon.vue";
+import { deskApi, type ReadPoint } from "../lib/deskApi";
+import { READ_FONT_MAX, READ_FONT_MIN, bookKeyAction, chapterPlace, chapterSpan, cfiSection, hitOccurrence, matchOffset, nextTocOpen, tocOpenAfterPointer, openFailText, pdfGrabAction, pdfGrabEligible, pdfGrabNudge, pdfSideButtons, progressWriteMs, readerZoomed, readingColumn, textSelected, tocItemPercent, type ReadFlow, type ReadFont } from "../lib/deskShelf";
+import { submittedFindQuery } from "../lib/readerPerf";
+import { bookStem } from "../mobile/shelf";
+import { decodeTxt, txtBook } from "../mobile/reader/txt";
+import { DESK_LEADING, READER_THEMES, isReaderTheme, readerChromeVars, readerCss, type ReaderFont } from "../mobile/reader/style";
+import { horizontalPunct } from "../mobile/reader/punct";
+import serifFont from "../mobile/fonts/NotoSerifSC-Regular-gb2312.woff2?url";
+import kaiFont from "../mobile/fonts/LXGWWenKai-Regular-gb2312.woff2?url";
+import { useNoticeStore } from "../stores/notice";
+import { useReadingStore } from "../stores/reading";
+import { useSettingsStore } from "../stores/settings";
+
+interface TocItem { label?: string; href?: unknown; subitems?: TocItem[] }
+interface FoliateView extends HTMLElement {
+  open: (book: unknown) => Promise<void>;
+  init: (o: { lastLocation?: string; showTextStart?: boolean }) => Promise<void>;
+  goTo: (target: unknown) => Promise<void>;
+  goToFraction: (frac: number) => Promise<void>;
+  getSectionFractions?: () => number[];
+  resolveNavigation: (target: string) => { index?: number } | Promise<{ index?: number } | null | undefined> | null | undefined;
+  next: () => Promise<void>;
+  prev: () => Promise<void>;
+  close: () => void;
+  search: (opts: { query: string }) => AsyncIterable<SearchYield>;
+  clearSearch: () => void;
+  addAnnotation: (a: { value: string }) => Promise<unknown>;
+  deleteAnnotation: (a: { value: string }) => Promise<unknown>;
+  book: { toc?: TocItem[]; rendition?: { layout?: string; spread?: string } };
+  renderer?: HTMLElement & {
+    setStyles?: (css: string) => void;
+    scrollBy?: (x: number, y: number) => void;
+    commitZoom?: (zoom: number, fx: number, fy: number, x: number, y: number) => void;
+    nudge?: (dx: number, dy: number) => void;
+    atStart?: boolean;
+    atEnd?: boolean;
+    page?: number;
+    pages?: number;
+    scrolled?: boolean;
+    start?: number;
+    viewSize?: number;
+    index?: number;
+    prevSection?: () => Promise<unknown>;
+    nextSection?: () => Promise<unknown>;
+  };
+  isFixedLayout: boolean;
+}
+type Excerpt = { pre?: string; match?: string; post?: string };
+type SearchYield =
+  | "done"
+  | { progress?: number; cfi?: string; excerpt?: Excerpt; label?: string; subitems?: { cfi: string; excerpt?: Excerpt }[] };
+interface Hit { cfi: string; text: string }
+
+const FONT_FILES = { serif: new URL(serifFont, location.href).href, kai: new URL(kaiFont, location.href).href };
+const MARK = "foliate-search:";
+
+const reading = useReadingStore();
+const settings = useSettingsStore();
+const notice = useNoticeStore();
+const tab = computed(() => reading.activeBook);
+const host = ref<HTMLElement | null>(null);
+const pageEl = ref<HTMLElement | null>(null);
+const error = ref("");
+const opening = ref(true);
+const ready = ref(false);
+const footnote = ref("");
+const tocOpen = ref(false);
+const settingsOpen = ref(false);
+const findOpen = ref(false);
+const findInput = ref<HTMLInputElement | null>(null);
+const query = ref("");
+const hits = ref<Hit[]>([]);
+const hitAt = ref(0);
+const finding = ref(false);
+const searched = ref(false);
+const toc = ref<{ label: string; href: string; depth: number; percent: number | null; index: number | null }[]>([]);
+const chapterHref = ref("");
+const hint = ref("");
+const zoomSrc = ref("");
+const grabOn = ref(false);
+const grabbing = ref(false);
+const pageEdge = ref({ atStart: false, atEnd: false });
+const pdfSides = computed(() => pdfSideButtons({
+  pdf: /\.pdf$/i.test(tab.value?.fileName ?? ""),
+  mode: tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : "scroll",
+  atStart: pageEdge.value.atStart,
+  atEnd: pageEdge.value.atEnd,
+}));
+const flowLabel = computed(() => (tab.value && reading.bookFlow(tab.value.id, tab.value.fixed) === "page" ? "左右翻页" : "上下滚动"));
+const readPalette = computed(() => READER_THEMES[reading.readerTheme]);
+const toolbarStyle = computed(() => ({ ...readerChromeVars(readPalette.value), background: readPalette.value.bg }));
+
+let view: FoliateView | null = null;
+let marked = "";
+let hintTimer = 0;
+let findGen = 0;
+let wheelAcc = 0;
+let fontAcc = 0;
+let alive = true;
+let mountedId = "";
+let userMoved = false;
+let latestUser: ReadPoint | null = null;
+let pdfMark: { query: string; nth: number; index: number } | null = null;
+let grabDragged = false;
+let grabX = 0;
+let grabY = 0;
+const pageDocs = new Map<number, Document>();
+const wiredDocs = new WeakSet<Document>();
+const unlistenDocs: Array<() => void> = [];
+
+function markMoved() {
+  userMoved = true;
+}
+
+function closeSettings() {
+  settingsOpen.value = false;
+}
+
+function onSettingsEsc(e: KeyboardEvent) {
+  if (!settingsOpen.value) return;
+  closeSettings();
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function pickTheme(name: string) {
+  if (isReaderTheme(name)) void reading.setReaderTheme(name);
+}
+
+function showHint(text: string) {
+  hint.value = text;
+  window.clearTimeout(hintTimer);
+  hintTimer = window.setTimeout(() => { hint.value = ""; }, 800);
+}
+
+function closePops() {
+  tocOpen.value = settingsOpen.value = false;
+  footnote.value = "";
+}
+
+function atBookEdge(dir: 1 | -1): boolean {
+  const edge = view?.renderer;
+  return !!(dir > 0 ? edge?.atEnd : edge?.atStart);
+}
+
+async function turnPage(dir: 1 | -1) {
+  if (!view) return;
+  if (atBookEdge(dir)) {
+    showHint(dir > 0 ? "最后一页" : "第一页");
+    return;
+  }
+  markMoved();
+  await (dir > 0 ? view.next() : view.prev());
+}
+
+function chapterPlaceNow(fixedNow: boolean, paged: boolean, section?: { current?: number; total?: number }): string {
+  const r = view?.renderer;
+  if (!r) return "";
+  if (fixedNow && typeof section?.current === "number" && typeof section.total === "number") {
+    const starts = toc.value.map((item) => item.index).filter((n): n is number => typeof n === "number");
+    const span = chapterSpan(section.current, starts, section.total);
+    return span ? chapterPlace({ paged: true, page: span.page, pages: span.pages }) : "";
+  }
+  if (!fixedNow && r.scrolled) {
+    const size = r.viewSize ?? 0;
+    if (!(size > 0)) return "";
+    return chapterPlace({ paged: false, within: (r.start ?? 0) / size });
+  }
+  if (paged && !fixedNow) {
+    const pages = r.pages ?? 0;
+    const page = r.page ?? 0;
+    const total = pages - 2;
+    if (total < 1 || page < 1 || page > total) return "";
+    return chapterPlace({ paged: true, page, pages: total });
+  }
+  return "";
+}
+
+async function fillToc(node: FoliateView) {
+  const items = flatToc(node.book.toc);
+  const fractions = node.getSectionFractions?.() ?? [];
+  const out: { label: string; href: string; depth: number; percent: number | null; index: number | null }[] = [];
+  for (const item of items) {
+    let index: number | null = null;
+    try {
+      const resolved = await Promise.resolve(node.resolveNavigation(item.href));
+      if (resolved && typeof resolved.index === "number") index = resolved.index;
+    } catch {
+      index = null;
+    }
+    out.push({ ...item, index, percent: tocItemPercent(index, fractions) });
+  }
+  toc.value = out;
+}
+
+async function goSection(dir: 1 | -1) {
+  if (!view) return;
+  const items = toc.value.filter((item) => item.href);
+  const at = items.findIndex((item) => item.href === chapterHref.value);
+  if (at >= 0) {
+    const next = items[at + dir];
+    if (!next) {
+      showHint(dir < 0 ? "第一页" : "最后一页");
+      return;
+    }
+    markMoved();
+    await view.goTo(next.href);
+    return;
+  }
+  const renderer = view.renderer;
+  const hop = dir < 0 ? renderer?.prevSection : renderer?.nextSection;
+  if (hop) {
+    markMoved();
+    await hop.call(renderer);
+    return;
+  }
+  if (view.isFixedLayout) {
+    const index = renderer?.index ?? 0;
+    if (index + dir < 0) {
+      showHint("第一页");
+      return;
+    }
+    markMoved();
+    await view.goTo(index + dir);
+  }
+}
+
+async function goBookEdge(edge: "start" | "end") {
+  if (!view) return;
+  markMoved();
+  await view.goToFraction(edge === "start" ? 0 : 1);
+}
+
+function applyLayout() {
+  const r = view?.renderer;
+  if (!r || !tab.value || !view) return;
+  const colors = READER_THEMES[reading.readerTheme];
+  r.style.background = colors.bg;
+  if (view.isFixedLayout) {
+    r.removeAttribute("data-leading");
+    return;
+  }
+  const box = readingColumn(reading.margin);
+  const mode: ReadFlow = reading.bookFlow(tab.value.id, false);
+  // 栏宽最后写。它会触发布局；行距样式要先写上，否则竖排书会按旧方向排完就不再重排
+  r.setAttribute("data-leading", DESK_LEADING[reading.leading]);
+  r.setAttribute("flow", mode === "scroll" ? "scrolled" : "paginated");
+  r.setAttribute("max-column-count", "1");
+  r.setAttribute("gap", "0%");
+  r.setAttribute("margin", box.vertMargin);
+  r.removeAttribute("animated");
+  r.setStyles?.(readerCss({
+    palette: colors,
+    size: reading.size,
+    leading: reading.leading,
+    font: reading.font as ReaderFont,
+    files: reading.font === "书籍自带" ? undefined : FONT_FILES,
+    horizontal: true,
+    desk: true,
+  }));
+  r.setAttribute("max-inline-size", box.maxInline);
+}
+
+function zoomed(): boolean {
+  const r = view?.renderer;
+  if (!r) return false;
+  return readerZoomed(r.getAttribute("zoom"), Number(r.dataset.fitScale) || 0);
+}
+
+function selecting(doc?: Document | null): boolean {
+  const docs: Document[] = [];
+  if (doc) docs.push(doc);
+  for (const item of pageDocs.values()) docs.push(item);
+  const outer = pageEl.value?.ownerDocument;
+  if (outer) docs.push(outer);
+  return textSelected(docs.map((item) => {
+    const sel = item.getSelection();
+    return { collapsed: !sel || sel.isCollapsed, text: sel?.toString() ?? "" };
+  }));
+}
+
+function typingTarget(t: EventTarget | null): boolean {
+  return t instanceof HTMLElement && !!t.closest("input, textarea");
+}
+
+function blocksBookKeys(t: EventTarget | null): boolean {
+  return t instanceof Element && !!t.closest("input, textarea, .book-find, .set-pop");
+}
+
+function flatToc(items: TocItem[] = [], depth = 0, out: { label: string; href: string; depth: number }[] = []) {
+  for (const item of items) {
+    out.push({ label: horizontalPunct((item.label ?? "").trim()) || "（无标题）", href: String(item.href ?? ""), depth });
+    if (Array.isArray(item.subitems)) flatToc(item.subitems, depth + 1, out);
+  }
+  return out;
+}
+
+function excerptText(excerpt?: Excerpt): string {
+  if (!excerpt) return "";
+  return `${excerpt.pre ?? ""}${excerpt.match ?? ""}${excerpt.post ?? ""}`.replace(/\s+/g, " ").trim();
+}
+
+function clearPdfMarks() {
+  for (const doc of pageDocs.values()) doc.querySelectorAll(".spark-hit").forEach((el) => el.remove());
+}
+
+function textParts(root: Node): { node: Text; start: number }[] {
+  const doc = root.ownerDocument ?? document;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const parts: { node: Text; start: number }[] = [];
+  let full = "";
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!(node instanceof Text)) continue;
+    parts.push({ node, start: full.length });
+    full += node.data;
+  }
+  return parts;
+}
+
+function pointIn(parts: { node: Text; start: number }[], offset: number, inclusiveEnd: boolean): { node: Text; offset: number } | null {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const len = part.node.data.length;
+    const nodeEnd = part.start + len;
+    const inside = inclusiveEnd ? offset > part.start && offset <= nodeEnd : offset >= part.start && offset < nodeEnd;
+    if (inside) return { node: part.node, offset: offset - part.start };
+    if (!inclusiveEnd && i === parts.length - 1 && offset === nodeEnd) return { node: part.node, offset: len };
+  }
+  if (inclusiveEnd && parts.length) {
+    const last = parts[parts.length - 1];
+    if (offset === last.start + last.node.data.length) return { node: last.node, offset: last.node.data.length };
+  }
+  return null;
+}
+
+function paintPdf(doc: Document, queryText: string, nth: number) {
+  clearPdfMarks();
+  const root = doc.querySelector(".textLayer") ?? doc.body;
+  if (!root) return;
+  const parts = textParts(root);
+  const full = parts.map((part) => part.node.data).join("");
+  const found = matchOffset(full, queryText, nth);
+  if (!found) return;
+  const start = pointIn(parts, found.start, false);
+  const end = pointIn(parts, found.end, true);
+  if (!start || !end) return;
+  const range = doc.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const host = root instanceof HTMLElement ? root : null;
+  if (!host) return;
+  const base = host.getBoundingClientRect();
+  for (const rect of range.getClientRects()) {
+    if (rect.width < 0.5 && rect.height < 0.5) continue;
+    const mark = doc.createElement("div");
+    mark.className = "spark-hit";
+    mark.style.position = "absolute";
+    mark.style.left = `${rect.left - base.left + host.scrollLeft}px`;
+    mark.style.top = `${rect.top - base.top + host.scrollTop}px`;
+    mark.style.width = `${rect.width}px`;
+    mark.style.height = `${rect.height}px`;
+    mark.style.background = "rgba(255, 196, 0, .45)";
+    mark.style.pointerEvents = "none";
+    mark.style.zIndex = "2";
+    host.append(mark);
+  }
+}
+
+function paintPdfWhenReady(section: number): Promise<void> {
+  const doc = pageDocs.get(section);
+  if (!doc || !pdfMark) return Promise.resolve();
+  const run = () => {
+    if (!pdfMark || pdfMark.index !== section) return;
+    paintPdf(doc, pdfMark.query, pdfMark.nth);
+  };
+  if (doc.querySelector(".textLayer span")) {
+    run();
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      doc.removeEventListener("spark-text-layer", done);
+      resolve();
+    }, 1500);
+    function done() {
+      window.clearTimeout(timer);
+      run();
+      resolve();
+    }
+    doc.addEventListener("spark-text-layer", done, { once: true });
+  });
+}
+
+async function clearMark() {
+  clearPdfMarks();
+  if (!view || !marked) return;
+  const value = marked;
+  marked = "";
+  try {
+    await view.deleteAnnotation({ value });
+  } catch (e) {
+    notice.report("清除查找标记失败", e);
+  }
+}
+
+async function showHit(index: number) {
+  const hit = hits.value[index];
+  if (!hit || !view) return;
+  hitAt.value = index;
+  try {
+    await clearMark();
+    markMoved();
+    await view.goTo(hit.cfi);
+    if (tab.value && /\.pdf$/i.test(tab.value.fileName)) {
+      const section = cfiSection(hit.cfi) ?? 0;
+      pdfMark = { query: query.value.trim(), nth: hitOccurrence(hits.value.map((item) => item.cfi), index), index: section };
+      await paintPdfWhenReady(section);
+      return;
+    }
+    pdfMark = null;
+    const value = MARK + hit.cfi;
+    await view.addAnnotation({ value });
+    marked = value;
+  } catch (e) {
+    notice.report("跳到查找结果失败", e);
+  }
+}
+
+async function runFind(text: string) {
+  const gen = ++findGen;
+  hits.value = [];
+  hitAt.value = 0;
+  await clearMark();
+  view?.clearSearch();
+  const q = text.trim();
+  if (!q || !view) {
+    finding.value = false;
+    searched.value = false;
+    return;
+  }
+  searched.value = true;
+  finding.value = true;
+  const found: Hit[] = [];
+  try {
+    for await (const item of view.search({ query: q })) {
+      if (gen !== findGen) return;
+      if (item === "done") break;
+      if (item.subitems) {
+        for (const sub of item.subitems) found.push({ cfi: sub.cfi, text: excerptText(sub.excerpt) || q });
+      } else if (item.cfi) found.push({ cfi: item.cfi, text: excerptText(item.excerpt) || q });
+    }
+    view.clearSearch();
+    if (gen !== findGen) return;
+    hits.value = found;
+    if (found.length) await showHit(0);
+  } catch (e) {
+    if (gen === findGen) notice.report("查找失败", e);
+  } finally {
+    if (gen === findGen) finding.value = false;
+  }
+}
+
+function submitFind() {
+  void runFind(submittedFindQuery(query.value, true) ?? "");
+}
+
+function openFind() {
+  closePops();
+  findOpen.value = true;
+  void nextTick(() => findInput.value?.focus());
+}
+
+function closeFind() {
+  if (!findOpen.value) return;
+  findOpen.value = false;
+  findGen++;
+  pdfMark = null;
+  void clearMark();
+  view?.clearSearch();
+  pageEl.value?.focus();
+}
+
+function toggleToc() {
+  if (!tab.value) return;
+  settingsOpen.value = false;
+  tocOpen.value = nextTocOpen(tocOpen.value);
+}
+
+function toggleSettings() {
+  if (!tab.value) return;
+  tocOpen.value = false;
+  settingsOpen.value = !settingsOpen.value;
+}
+
+function toggleFlow() {
+  if (!tab.value) return;
+  if (tab.value.fixed || view?.isFixedLayout) {
+    notice.inform("这本书按原页显示，没有翻页方式");
+    return;
+  }
+  tocOpen.value = false;
+  settingsOpen.value = true;
+}
+
+async function pickFlow(next: ReadFlow) {
+  if (!tab.value) return;
+  await reading.setFlow(tab.value.id, next);
+  applyLayout();
+}
+
+async function goChapter(href: string) {
+  tocOpen.value = false;
+  markMoved();
+  try {
+    await view?.goTo(href);
+  } catch (e) {
+    notice.report("跳转章节失败", e);
+  }
+}
+
+function grabEligible(target: EventTarget | null, doc?: Document | null): boolean {
+  const name = tab.value?.fileName ?? "";
+  return pdfGrabEligible({
+    pdf: /\.pdf$/i.test(name),
+    zoomed: zoomed(),
+    typing: typingTarget(target),
+    findFocused: target instanceof Element && !!target.closest(".book-find"),
+    settingsFocused: target instanceof Element && !!target.closest(".set-pop"),
+    selecting: selecting(doc),
+  });
+}
+
+function armGrab() {
+  if (grabOn.value) return;
+  grabOn.value = true;
+  grabDragged = false;
+  window.addEventListener("keyup", onGrabKeyUp, true);
+  window.addEventListener("blur", onGrabBlur);
+}
+
+function disarmGrab() {
+  grabOn.value = false;
+  grabbing.value = false;
+  grabDragged = false;
+  window.removeEventListener("keyup", onGrabKeyUp, true);
+  window.removeEventListener("blur", onGrabBlur);
+}
+
+function onGrabBlur() {
+  if (grabOn.value) disarmGrab();
+}
+
+function onGrabKeyUp(e: KeyboardEvent) {
+  if (e.key !== " " || !grabOn.value) return;
+  const act = pdfGrabAction({
+    eligible: false,
+    phase: "up",
+    armed: true,
+    dragged: grabDragged,
+    pointerDown: grabbing.value,
+    blocked: blocksBookKeys(e.target),
+  });
+  e.preventDefault();
+  e.stopPropagation();
+  const page = act === "page";
+  disarmGrab();
+  if (page) runBookKey(" ");
+}
+
+function onPanDown(e: PointerEvent) {
+  if (e.button !== 0 || !grabOn.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.currentTarget instanceof HTMLElement) e.currentTarget.setPointerCapture(e.pointerId);
+  grabbing.value = true;
+  grabX = e.clientX;
+  grabY = e.clientY;
+}
+
+function onPanMove(e: PointerEvent) {
+  if (!grabbing.value) return;
+  e.preventDefault();
+  const delta = pdfGrabNudge(e.clientX - grabX, e.clientY - grabY);
+  grabX = e.clientX;
+  grabY = e.clientY;
+  if (!delta) return;
+  grabDragged = true;
+  if (zoomed()) view?.renderer?.nudge?.(delta[0], delta[1]);
+}
+
+function onPanUp(e: PointerEvent) {
+  if (!grabbing.value) return;
+  if (e.currentTarget instanceof HTMLElement && e.currentTarget.hasPointerCapture(e.pointerId)) {
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  }
+  grabbing.value = false;
+}
+
+function runBookKey(key: string, doc?: Document | null, mod?: { ctrl?: boolean; meta?: boolean; alt?: boolean }): boolean {
+  const current = tab.value;
+  if (!current || !view) return false;
+  const act = bookKeyAction({
+    key,
+    mode: reading.bookFlow(current.id, view.isFixedLayout),
+    fixed: view.isFixedLayout,
+    selecting: selecting(doc),
+    ctrl: mod?.ctrl,
+    meta: mod?.meta,
+    alt: mod?.alt,
+  });
+  if (!act) return false;
+  if (act.kind === "page") {
+    void turnPage(act.dir).catch((err) => notice.report("翻页失败", err));
+    return true;
+  }
+  if (act.kind === "section") {
+    void goSection(act.dir).catch((err) => notice.report("跳转章节失败", err));
+    return true;
+  }
+  if (act.kind === "book") {
+    void goBookEdge(act.edge).catch((err) => notice.report("跳转失败", err));
+    return true;
+  }
+  if (act.kind !== "scroll") return false;
+  markMoved();
+  const h = pageEl.value?.clientHeight ?? 640;
+  const y = act.y === "screen" ? h * 0.9 : act.y === "-screen" ? -h * 0.9 : act.y;
+  view.renderer?.scrollBy?.(act.x, y);
+  return true;
+}
+
+function onBookKey(e: KeyboardEvent, doc?: Document | null) {
+  if (e.key === "Escape") {
+    if (zoomSrc.value) {
+      zoomSrc.value = "";
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (footnote.value) {
+      footnote.value = "";
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (tocOpen.value || settingsOpen.value || findOpen.value) {
+      const closingFind = findOpen.value;
+      closePops();
+      if (closingFind) closeFind();
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    e.stopPropagation();
+    openFind();
+    return;
+  }
+  const chapterKey = (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "PageUp" || e.key === "PageDown");
+  if (((e.ctrlKey || e.metaKey || e.altKey) && !chapterKey) || blocksBookKeys(e.target)) return;
+  if (e.key === " ") {
+    const act = pdfGrabAction({
+      eligible: grabEligible(e.target, doc),
+      phase: e.repeat ? "repeat" : "down",
+      armed: grabOn.value,
+      dragged: grabDragged,
+      pointerDown: grabbing.value,
+      blocked: false,
+    });
+    if (act === "arm") {
+      e.preventDefault();
+      e.stopPropagation();
+      armGrab();
+      return;
+    }
+  }
+  if (!runBookKey(e.key, doc, { ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey })) return;
+  e.preventDefault();
+}
+
+function turnWheel(e: WheelEvent, doc?: Document | null) {
+  if (selecting(doc)) return;
+  if (Math.sign(e.deltaY) !== Math.sign(wheelAcc)) wheelAcc = 0;
+  wheelAcc += e.deltaY;
+  if (Math.abs(wheelAcc) < 40) return;
+  const dir = wheelAcc > 0 ? 1 : -1;
+  wheelAcc = 0;
+  void turnPage(dir > 0 ? 1 : -1).catch((err) => notice.report("翻页失败", err));
+}
+
+function onWheel(e: WheelEvent, doc?: Document | null) {
+  if (!view || typingTarget(e.target)) return;
+  const fixed = view.isFixedLayout;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    if (fixed) {
+      const r = view.renderer;
+      if (!r?.commitZoom) return;
+      const fit = Number(r.dataset.fitScale) || 1;
+      const attr = r.getAttribute("zoom");
+      const cur = !attr || attr === "fit-width" || attr === "fit-page" ? fit : Number(attr);
+      const next = cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1);
+      const hostBox = r.getBoundingClientRect();
+      r.commitZoom(next, 0.5, 0.5, hostBox.left + hostBox.width / 2, hostBox.top + hostBox.height / 2);
+      const snapped = fit > 0 && next <= fit * 1.02;
+      showHint(snapped ? "100%" : `${Math.max(1, Math.round((next / fit) * 100))}%`);
+      return;
+    }
+    if (Math.sign(e.deltaY) !== Math.sign(fontAcc)) fontAcc = 0;
+    fontAcc += e.deltaY;
+    if (Math.abs(fontAcc) < 50) return;
+    const next = reading.size + (fontAcc < 0 ? 1 : -1);
+    fontAcc = 0;
+    void reading.setSize(next);
+    showHint(String(reading.size));
+    return;
+  }
+  const mode = tab.value ? reading.bookFlow(tab.value.id, fixed) : "scroll";
+  if (fixed || mode === "page") {
+    e.preventDefault();
+    if (fixed && zoomed()) view.renderer?.nudge?.(-e.deltaX, -e.deltaY);
+    else turnWheel(e, doc);
+    return;
+  }
+  e.preventDefault();
+  markMoved();
+  view.renderer?.scrollBy?.(e.deltaX, e.deltaY);
+}
+
+async function zoomImage(img: HTMLImageElement) {
+  try {
+    const bitmap = await createImageBitmap(img);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    zoomSrc.value = canvas.toDataURL("image/png");
+  } catch (e) {
+    notice.report("放大图片失败", e);
+  }
+}
+
+function onDocClick(doc: Document) {
+  if (!wiredDocs.has(doc)) {
+    wiredDocs.add(doc);
+    const onDown = () => {
+      tocOpen.value = tocOpenAfterPointer(tocOpen.value, false);
+    };
+    doc.addEventListener("mousedown", onDown, true);
+    unlistenDocs.push(() => doc.removeEventListener("mousedown", onDown, true));
+  }
+  doc.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (!(t instanceof Element) || t.closest("a[href]")) return;
+    const img = t.closest("img");
+    if (img instanceof HTMLImageElement) void zoomImage(img);
+  });
+  doc.addEventListener("keydown", (ev) => onBookKey(ev, doc));
+  doc.addEventListener("wheel", (ev) => onWheel(ev, doc), { passive: false });
+}
+
+function onPointerDown(e: MouseEvent) {
+  const t = e.target;
+  if (!(t instanceof Node)) return;
+  if (tocOpen.value) tocOpen.value = tocOpenAfterPointer(tocOpen.value, t instanceof Element && !!t.closest(".book-toc, .book-toc-btn"));
+  if (settingsOpen.value && !(t instanceof Element && t.closest(".book-pop, .book-set-btn"))) settingsOpen.value = false;
+  if (footnote.value && !(t instanceof Element && t.closest(".book-note"))) footnote.value = "";
+}
+
+watch(() => [reading.size, reading.leading, reading.margin, reading.font, reading.readerTheme, tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : ""] as const, () => {
+  applyLayout();
+});
+
+onMounted(async () => {
+  const current = tab.value;
+  const el = host.value;
+  if (!current || !el) return;
+  mountedId = current.id;
+  reading.bridge = {
+    toggleToc, openFind, toggleFlow, toggleSettings,
+    prev: () => { void turnPage(-1).catch((err) => notice.report("翻页失败", err)); },
+    next: () => { void turnPage(1).catch((err) => notice.report("翻页失败", err)); },
+  };
+  document.addEventListener("mousedown", onPointerDown, true);
+  try {
+    const opened = await deskApi.bookFile(current.id);
+    const local = await deskApi.readPoint(current.id).catch((e) => {
+      notice.report("读取本机进度失败", e);
+      return null;
+    });
+    const url = convertFileSrc(opened.path);
+    // foliate-js 是没有类型声明的浏览器模块
+    // @ts-expect-error 见上一行
+    const mod = await import("../../vendor/foliate-js/view.js");
+    const node = document.createElement("foliate-view") as unknown as FoliateView;
+    node.style.cssText = "display:block;width:100%;height:100%";
+    node.setAttribute("horizontal", "");
+    el.append(node);
+    view = node;
+    // @ts-expect-error foliate-js 的脚注模块没有类型声明
+    const notesMod = await import("../../vendor/foliate-js/footnotes.js") as { FootnoteHandler: new () => { handle: (book: unknown, ev: Event) => unknown; addEventListener: (type: string, fn: (ev: Event) => void) => void } };
+    const notes = new notesMod.FootnoteHandler();
+    notes.addEventListener("render", (ev: Event) => {
+      const detail = (ev as CustomEvent<{ doc?: Document; view?: { close?: () => void } }>).detail;
+      const text = detail?.doc?.body?.innerText?.trim() ?? "";
+      try { detail?.view?.close?.(); } catch { /* 临时页只用来抽出脚注 */ }
+      if (text) footnote.value = text;
+    });
+    node.addEventListener("link", ((ev: Event) => {
+      Promise.resolve(notes.handle(node.book, ev)).catch((err) => notice.report("脚注打不开", err));
+    }) as EventListener);
+    node.addEventListener("load", ((e: Event) => {
+      const detail = (e as CustomEvent<{ doc: Document; index?: number }>).detail;
+      const doc = detail.doc;
+      if (typeof detail.index === "number") pageDocs.set(detail.index, doc);
+      onDocClick(doc);
+      doc.addEventListener("spark-text-layer", () => {
+        if (!pdfMark || pdfMark.index !== detail.index) return;
+        paintPdf(doc, pdfMark.query, pdfMark.nth);
+      });
+    }) as EventListener);
+    node.addEventListener("external-link", ((e: Event) => {
+      e.preventDefault();
+      const href = (e as CustomEvent<{ href_?: string }>).detail.href_ ?? "";
+      if (/^https?:\/\//i.test(href)) openUrl(href).catch((err) => notice.report("打开链接失败", err));
+      else notice.inform("打不开这个链接");
+    }) as EventListener);
+    node.addEventListener("relocate", ((e: Event) => {
+      const d = (e as CustomEvent<{
+        fraction?: number;
+        cfi?: string;
+        tocItem?: { label?: string; href?: string };
+        section?: { current?: number; total?: number };
+        location?: { current: number; total: number };
+      }>).detail;
+      const fraction = typeof d.fraction === "number" ? d.fraction : 0;
+      const chapter = d.tocItem?.label ? horizontalPunct(d.tocItem.label.trim()) : "";
+      chapterHref.value = d.tocItem?.href ?? "";
+      const fixedNow = node.isFixedLayout;
+      const paged = fixedNow || reading.bookFlow(current.id, fixedNow) === "page";
+      let page = "";
+      if (paged && fixedNow && typeof d.section?.current === "number" && typeof d.section.total === "number") page = `${d.section.current + 1} / ${d.section.total}`;
+      else if (paged && d.location?.total) page = `${d.location.current + 1} / ${d.location.total}`;
+      reading.readStatus = { chapter, page, percent: `${Math.round(fraction * 100)}%`, place: chapterPlaceNow(fixedNow, paged, d.section), paged };
+      pageEdge.value = { atStart: !!node.renderer?.atStart, atEnd: !!node.renderer?.atEnd };
+      const ms = progressWriteMs(userMoved, Date.now());
+      if (!alive || ms == null) return;
+      const point: ReadPoint = {
+        cfi: d.cfi ?? "",
+        fraction,
+        updatedMs: ms,
+        section: typeof d.section?.current === "number" ? d.section.current : null,
+      };
+      latestUser = point;
+      reading.notePoint(current.id, point);
+    }) as EventListener);
+    if (/\.txt$/i.test(opened.name)) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`读取书籍失败：HTTP ${res.status}`);
+      await node.open(txtBook(decodeTxt(new Uint8Array(await res.arrayBuffer())), opened.name));
+    } else {
+      const book = await mod.makeBook(url) as { rendition?: { spread?: string }; transformTarget?: EventTarget };
+      if (book.rendition) book.rendition.spread = "none";
+      book.transformTarget?.addEventListener("data", (ev: Event & { detail?: { data?: unknown } }) => {
+        if (typeof ev.detail?.data === "string") ev.detail.data = ev.detail.data.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
+      });
+      await node.open(book);
+    }
+    if (!alive) {
+      try { node.close(); } catch { /* 换书时这一本已经关掉 */ }
+      return;
+    }
+    if (node.isFixedLayout !== current.fixed) reading.noteFixed(current.id, node.isFixedLayout);
+    if (node.isFixedLayout) node.renderer?.setAttribute("zoom", "fit-page");
+    applyLayout();
+    await fillToc(node);
+    if (!alive) {
+      try { node.close(); } catch { /* 换书时这一本已经关掉 */ }
+      return;
+    }
+    const last = local?.cfi && !local.cfi.startsWith("pdf:") ? local.cfi : "";
+    if (last) await node.init({ lastLocation: last });
+    else if (node.isFixedLayout && typeof local?.section === "number" && local.section >= 0) {
+      await node.init({ showTextStart: true });
+      await node.goTo(local.section);
+    } else await node.init({ showTextStart: true });
+    if (!alive) {
+      try { node.close(); } catch { /* 换书时这一本已经关掉 */ }
+      return;
+    }
+    ready.value = true;
+    opening.value = false;
+    pageEl.value?.focus();
+    void pullCloud(current.id, local);
+  } catch (e) {
+    const message = openFailText(current.fileName, e);
+    error.value = `《${bookStem(current.fileName)}》打不开：${message}`;
+    opening.value = false;
+    ready.value = false;
+    notice.inform(error.value);
+    try { view?.close(); } catch (err) { notice.report("关闭阅读器失败", err); }
+    view = null;
+  }
+});
+
+async function pullCloud(id: string, local: ReadPoint | null) {
+  try {
+    await reading.refreshAccess();
+    const auth = reading.access;
+    if (!alive || !view || !auth) return;
+    const synced = await deskApi.pullPoint(auth, id);
+    if (!alive || !view) return;
+    if (userMoved) {
+      if (latestUser) reading.notePoint(id, latestUser);
+      return;
+    }
+    if (!synced.fromCloud || !synced.point) return;
+    if (synced.point.cfi && synced.point.cfi === local?.cfi) return;
+    if (synced.point.cfi && !synced.point.cfi.startsWith("pdf:")) await view.goTo(synced.point.cfi);
+    else if (typeof synced.point.section === "number" && synced.point.section >= 0) await view.goTo(synced.point.section);
+    else return;
+    if (userMoved) {
+      if (latestUser) reading.notePoint(id, latestUser);
+      return;
+    }
+    reading.notePoint(id, synced.point);
+    notice.inform("已跳到较新的云端进度");
+  } catch (e) {
+    if (alive) notice.inform(`没能读取云端进度：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+onBeforeUnmount(() => {
+  if (mountedId) void reading.saveLocal(mountedId).catch((e) => notice.report("保存阅读进度失败", e));
+  alive = false;
+  disarmGrab();
+  findGen++;
+  window.clearTimeout(hintTimer);
+  document.removeEventListener("mousedown", onPointerDown, true);
+  for (const unlisten of unlistenDocs) unlisten();
+  unlistenDocs.length = 0;
+  if (reading.bridge?.toggleToc === toggleToc) reading.bridge = null;
+  reading.readStatus = null;
+  try {
+    view?.close();
+  } catch (e) {
+    notice.report("关闭阅读器失败", e);
+  }
+  view = null;
+});
+</script>
+
+<template>
+  <div v-if="tab" class="book-shell">
+    <div v-if="settings.toolbarVisible" class="toolbar book-toolbar" :style="toolbarStyle">
+      <button class="btn book-toc-btn" :class="{ 'is-active': tocOpen }" type="button" title="目录" aria-label="目录" @click="toggleToc">
+        <Icon name="outline" />
+      </button>
+      <span class="tb-spacer" />
+      <div class="hsel-wrap" @keydown.esc="onSettingsEsc">
+        <button class="btn book-set-btn" :class="{ 'is-active': settingsOpen }" type="button" title="阅读设置" aria-label="阅读设置" @click="toggleSettings">
+          <Icon name="settings" />
+        </button>
+        <div v-if="settingsOpen" class="menu book-pop set-pop" role="dialog" aria-label="阅读设置">
+          <div v-if="!tab.fixed" class="set-row">
+            <span class="set-label">翻页</span>
+            <div class="set-choice" role="group" aria-label="翻页">
+              <button type="button" :class="{ 'is-on': flowLabel === '上下滚动' }" :aria-pressed="flowLabel === '上下滚动'" @click="pickFlow('scroll')">上下滚动</button>
+              <button type="button" :class="{ 'is-on': flowLabel === '左右翻页' }" :aria-pressed="flowLabel === '左右翻页'" @click="pickFlow('page')">左右翻页</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-label">背景</span>
+            <div class="set-swatches" role="group" aria-label="背景">
+              <button v-for="(p, name) in READER_THEMES" :key="name" class="set-swatch" :class="{ 'is-on': reading.readerTheme === name }" type="button" :style="{ background: p.bg }" :title="String(name)" :aria-label="String(name)" :aria-pressed="reading.readerTheme === name" @click="pickTheme(String(name))" />
+            </div>
+          </div>
+          <p v-if="tab.fixed" class="set-note">固定版式按原页显示，字号、行距、页边距和字体不起作用。</p>
+          <template v-else>
+            <div class="set-row">
+              <span class="set-label">字号</span>
+              <div class="set-step" role="group" aria-label="字号">
+                <button type="button" aria-label="减小字号" :disabled="reading.size <= READ_FONT_MIN" @click="reading.setSize(reading.size - 1)">－</button>
+                <span class="set-num">{{ reading.size }}</span>
+                <button type="button" aria-label="增大字号" :disabled="reading.size >= READ_FONT_MAX" @click="reading.setSize(reading.size + 1)">＋</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <span class="set-label">行距</span>
+              <div class="set-choice" role="group" aria-label="行距">
+                <button v-for="item in (['紧凑', '标准', '宽松'] as const)" :key="item" type="button" :class="{ 'is-on': reading.leading === item }" :aria-pressed="reading.leading === item" @click="reading.setLeading(item)">{{ item }}</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <span class="set-label">页边距</span>
+              <div class="set-choice" role="group" aria-label="页边距">
+                <button v-for="item in (['窄', '标准', '宽'] as const)" :key="item" type="button" :class="{ 'is-on': reading.margin === item }" :aria-pressed="reading.margin === item" @click="reading.setMargin(item)">{{ item }}</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <span class="set-label">字体</span>
+              <div class="set-choice" role="group" aria-label="字体">
+                <button v-for="item in (['书籍自带', '宋体', '楷体'] as ReadFont[])" :key="item" type="button" :class="{ 'is-on': reading.font === item }" :aria-pressed="reading.font === item" @click="reading.setFont(item)">{{ item }}</button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+      <button v-if="!findOpen" class="btn book-find-open" type="button" title="查找" aria-label="查找" @click="openFind"><Icon name="search" /></button>
+    </div>
+    <div class="book-stage">
+    <div ref="pageEl" class="book-page" :class="{ 'has-sides': pdfSides.show }" :style="{ background: readPalette.bg }" tabindex="0" @wheel="onWheel" @keydown="onBookKey($event)">
+      <button v-if="pdfSides.show" class="book-side book-side-prev" type="button" title="上一页" aria-label="上一页" :disabled="pdfSides.prevDisabled" @click="reading.bridge?.prev()"><Icon name="left" sm /></button>
+      <div v-if="findOpen" class="book-find">
+        <div class="book-find-row">
+          <input ref="findInput" v-model="query" type="text" placeholder="查找" aria-label="在这本书里查找" @keydown.enter.prevent="submitFind" @keydown.esc.prevent="closeFind" />
+          <button class="book-find-go" type="button" @click="submitFind">搜索</button>
+          <button class="book-find-x" type="button" title="关闭" aria-label="关闭查找" @click="closeFind">关闭</button>
+        </div>
+        <span class="book-find-n">{{ finding ? "查找中…" : searched ? (hits.length ? `${hitAt + 1} / ${hits.length}` : "无结果") : "" }}</span>
+        <ul v-if="hits.length" class="book-hits">
+          <li v-for="(hit, i) in hits" :key="hit.cfi + i"><button type="button" :class="{ on: i === hitAt }" @click="showHit(i)">{{ hit.text }}</button></li>
+        </ul>
+      </div>
+      <div ref="host" class="book-host" :class="{ 'is-pending': !ready }" />
+      <button v-if="pdfSides.show" class="book-side book-side-next" type="button" title="下一页" aria-label="下一页" :disabled="pdfSides.nextDisabled" @click="reading.bridge?.next()"><Icon name="right" sm /></button>
+      <div v-if="grabOn" class="book-pan" :class="{ 'is-grabbing': grabbing }" @pointerdown="onPanDown" @pointermove="onPanMove" @pointerup="onPanUp" @pointercancel="onPanUp" @click.prevent.stop />
+      <p v-if="opening && !error" class="book-error is-opening">正在打开…</p>
+      <p v-if="error" class="book-error">{{ error }}</p>
+      <div v-if="footnote" class="book-note" role="dialog" aria-label="脚注">
+        <p>{{ footnote }}</p>
+        <button class="book-find-x" type="button" @click="footnote = ''">关闭</button>
+      </div>
+      <div v-if="hint" class="book-hint">{{ hint }}</div>
+      <button v-if="zoomSrc" class="book-zoom" type="button" aria-label="关闭图片" @click="zoomSrc = ''">
+        <img :src="zoomSrc" alt="" />
+      </button>
+    </div>
+    <aside v-if="tocOpen" class="book-toc" aria-label="目录">
+      <button v-for="(item, i) in toc" :key="i" class="menu-item toc-item" :class="{ on: item.href && item.href === chapterHref }" type="button" :style="{ paddingLeft: `${10 + item.depth * 14}px` }" @click="goChapter(item.href)">
+        <span class="label">{{ item.label }}</span>
+        <span v-if="item.percent != null" class="hint">{{ item.percent }}%</span>
+      </button>
+      <p v-if="!toc.length" class="pal-empty">这本书没有目录</p>
+    </aside>
+    </div>
+  </div>
+</template>

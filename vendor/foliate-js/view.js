@@ -2,6 +2,7 @@ import * as CFI from './epubcfi.js'
 import { TOCProgress, SectionProgress } from './progress.js'
 import { Overlayer } from './overlayer.js'
 import { textWalker } from './text-walker.js'
+import { useHorizontalBookClass } from '../../src/mobile/reader/style.ts'
 
 const SEARCH_PREFIX = 'foliate-search:'
 
@@ -210,6 +211,8 @@ const languageInfo = lang => {
     }
 }
 
+const bookOwner = Symbol("sparkBookOwner")
+
 export class View extends HTMLElement {
     #root = this.attachShadow({ mode: 'closed' })
     #sectionProgress
@@ -235,6 +238,7 @@ export class View extends HTMLElement {
         || typeof book.arrayBuffer === 'function'
         || book.isDirectory) book = await makeBook(book)
         this.book = book
+        if (book && !book[bookOwner]) book[bookOwner] = this
         this.language = languageInfo(book.metadata?.language)
 
         if (book.splitTOCHref && book.getTOCFragment) {
@@ -259,7 +263,11 @@ export class View extends HTMLElement {
             this.renderer = document.createElement('foliate-paginator')
         }
         this.renderer.setAttribute('exportparts', 'head,foot,filter')
-        this.renderer.addEventListener('prepare', e => this.#setLanguage(e.detail.doc))
+        this.renderer.addEventListener('prepare', e => {
+            this.#setLanguage(e.detail.doc)
+            // 电脑端在打开前标上 horizontal。竖排书的类名要在第一次排版前换掉
+            if (this.hasAttribute('horizontal')) useHorizontalBookClass(e.detail.doc)
+        })
         this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
         this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
         this.renderer.addEventListener('create-overlayer', e =>
@@ -296,6 +304,7 @@ export class View extends HTMLElement {
         }
     }
     close() {
+        const book = this.book
         this.renderer?.destroy()
         this.renderer?.remove()
         this.#sectionProgress = null
@@ -306,6 +315,11 @@ export class View extends HTMLElement {
         this.history.clear()
         this.tts = null
         this.mediaOverlay = null
+        this.book = null
+        if (book && book[bookOwner] === this) {
+            book[bookOwner] = null
+            try { book.destroy?.() } catch (e) { console.warn(e) }
+        }
     }
     goToTextStart() {
         return this.goTo(this.book.landmarks

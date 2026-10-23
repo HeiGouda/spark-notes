@@ -1,3 +1,5 @@
+import { pagesToPaint, samePaintScale, samePixelBox } from '../../src/lib/readerPerf.ts'
+
 const parseViewport = str => str
     ?.split(/[,;\s]/) // NOTE: technically, only the comma is valid
     ?.filter(x => x)
@@ -32,7 +34,11 @@ const getViewport = (doc, viewport) => {
 export class FixedLayout extends HTMLElement {
     static observedAttributes = ['zoom', 'pan']
     #root = this.attachShadow({ mode: 'closed' })
-    #observer = new ResizeObserver(() => this.#render())
+    #renderedBox = null
+    #renderedZoom
+    #renderQueued = false
+    // 自己改子元素尺寸时不要在回调里同步重画。尺寸和缩放都没变就停，否则 PDF 会一帧光栅一次
+    #observer = new ResizeObserver(() => this.#queueHostRender())
     #spreads
     #index = -1
     defaultViewport
@@ -45,6 +51,10 @@ export class FixedLayout extends HTMLElement {
     #zoom
     #panX = 0
     #panY = 0
+    #zoomFrame = 0
+    #zoomIdle = 0
+    #zoomWant = null
+    #zoomHold = false
     constructor() {
         super()
 
@@ -65,7 +75,7 @@ export class FixedLayout extends HTMLElement {
             case 'zoom':
                 this.#zoom = value != null && value !== 'fit-width' && value !== 'fit-page'
                     ? parseFloat(value) : value
-                this.#render()
+                if (!this.#zoomHold) this.#render()
                 break
             case 'pan':
                 this.#applyPan()
@@ -91,14 +101,31 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('scrolling', 'no')
         iframe.setAttribute('part', 'filter')
         this.#root.append(element)
-        if (!src) return { blank: true, element, iframe }
+        if (!src) return { blank: true, element, iframe, index }
         return new Promise(resolve => {
             iframe.addEventListener('load', () => {
                 const doc = iframe.contentDocument
+                let overlayer = null
+                // PDF 的文字层和查找用的文档不是同一棵树，标注交给阅读页自己画。
+                // 固定版式 EPUB 的正文就是这一页，叠一层才能看见当前命中。
+                if (!onZoom && !('NativePages' in globalThis)) {
+                    this.dispatchEvent(new CustomEvent('create-overlayer', {
+                        detail: {
+                            doc,
+                            index,
+                            attach: ov => { overlayer = ov },
+                        },
+                    }))
+                    if (overlayer) {
+                        overlayer.element.style.position = 'fixed'
+                        overlayer.element.style.zIndex = '1'
+                        ;(doc.body ?? doc.documentElement).append(overlayer.element)
+                    }
+                }
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
                 const { width, height } = getViewport(doc, this.defaultViewport)
                 resolve({
-                    element, iframe,
+                    element, iframe, index, overlayer,
                     width: parseFloat(width),
                     height: parseFloat(height),
                     onZoom,
@@ -185,9 +212,40 @@ export class FixedLayout extends HTMLElement {
      * 缩回整页时去掉倍数，页面重新居中。
      */
     commitZoom(zoom, fx, fy, clientX, clientY) {
-        this.#clearPreview()
+        this.#zoomWant = { zoom, fx, fy, clientX, clientY }
+        // 先把倍数写上，滚轮才能一格一格累加；光栅等手停。
+        this.#zoomHold = true
+        clearTimeout(this.#zoomIdle)
+        this.#zoomIdle = 0
         const fit = Number(this.dataset.fitScale) || 0
         const snapped = fit > 0 && zoom <= fit * 1.02
+        if (snapped) {
+            if (this.hasAttribute('zoom')) this.removeAttribute('zoom')
+        } else {
+            const text = String(zoom)
+            if (this.getAttribute('zoom') !== text) this.setAttribute('zoom', text)
+            else this.#zoom = zoom
+        }
+        if (this.#zoomFrame) return
+        this.#zoomFrame = requestAnimationFrame(() => {
+            this.#zoomFrame = 0
+            const want = this.#zoomWant
+            if (!want) return
+            const painted = Number(this.dataset.pageScale) || Number(this.dataset.fitScale) || 1
+            const ratio = painted > 0 ? want.zoom / painted : 1
+            this.previewScale(ratio, want.fx, want.fy, 0, 0)
+            this.#zoomIdle = setTimeout(() => this.#applyZoom(), 180)
+        })
+    }
+    #applyZoom() {
+        const want = this.#zoomWant
+        this.#zoomWant = null
+        this.#zoomHold = false
+        this.#zoomIdle = 0
+        if (!want) return
+        this.#clearPreview()
+        const fit = Number(this.dataset.fitScale) || 0
+        const snapped = fit > 0 && want.zoom <= fit * 1.02
         if (snapped) {
             this.#panX = 0
             this.#panY = 0
@@ -195,14 +253,12 @@ export class FixedLayout extends HTMLElement {
             else this.#render()
             return
         }
-        const text = String(zoom)
-        if (this.getAttribute('zoom') !== text) this.setAttribute('zoom', text)
-        else this.#render()
+        this.#render()
         const el = this.#sheet()?.element
         if (!el) return
         const host = this.getBoundingClientRect()
-        this.#panX = fx * el.offsetWidth - (clientX - host.left)
-        this.#panY = fy * el.offsetHeight - (clientY - host.top)
+        this.#panX = want.fx * el.offsetWidth - (want.clientX - host.left)
+        this.#panY = want.fy * el.offsetHeight - (want.clientY - host.top)
         this.#applyPanTransform()
     }
     #render(side = this.#side) {
@@ -239,10 +295,18 @@ export class FixedLayout extends HTMLElement {
         const transform = frame => {
             let { element, iframe, width, height, blank, onZoom } = frame
             if (!iframe) return
-            if (onZoom) {
+            if (onZoom && this.#mayPaint(frame) && !samePaintScale(frame.sparkScale, scale) && !samePaintScale(frame.sparkPainting, scale)) {
+                const scaleKey = scale
+                frame.sparkPainting = scaleKey
                 const drawn = onZoom({ doc: frame.iframe.contentDocument, scale })
                 Promise.resolve(drawn).then(() => {
+                    if (frame.sparkPainting === scaleKey) {
+                        frame.sparkScale = scaleKey
+                        frame.sparkPainting = null
+                    }
                     if (this.#zoomed()) this.#applyPanTransform()
+                }, () => {
+                    if (frame.sparkPainting === scaleKey) frame.sparkPainting = null
                 })
             }
             const iframeScale = onZoom ? scale : 1
@@ -287,6 +351,39 @@ export class FixedLayout extends HTMLElement {
             this.#panX = 0
             this.#panY = 0
         }
+        for (const frame of [this.#center, this.#left, this.#right]) {
+            try { frame?.overlayer?.redraw() } catch (e) { console.warn(e) }
+        }
+        this.#rememberBox()
+    }
+    #queueHostRender() {
+        if (samePixelBox(this.#renderedBox, this.clientWidth, this.clientHeight) && this.#renderedZoom === this.#zoom) return
+        if (this.#renderQueued) return
+        this.#renderQueued = true
+        requestAnimationFrame(() => {
+            this.#renderQueued = false
+            if (samePixelBox(this.#renderedBox, this.clientWidth, this.clientHeight) && this.#renderedZoom === this.#zoom) return
+            this.#render()
+        })
+    }
+    #rememberBox() {
+        this.#renderedBox = { w: this.clientWidth, h: this.clientHeight }
+        this.#renderedZoom = this.#zoom
+    }
+    /** 只光栅当前页和相邻页。正在显示的这一屏一律画，避免对页被窗口裁掉 */
+    #mayPaint(frame) {
+        if (frame?.index == null || frame.index < 0) return true
+        const count = this.book?.sections?.length ?? 0
+        if (!(count > 0)) return true
+        const allow = new Set()
+        for (const shown of [this.#center, this.#left, this.#right]) {
+            if (shown?.index != null && shown.index >= 0) allow.add(shown.index)
+        }
+        try {
+            const here = this.index
+            if (here >= 0) for (const n of pagesToPaint(here, count)) allow.add(n)
+        } catch { /* 页码解析失败时只保留正在显示的页 */ }
+        return allow.has(frame.index)
     }
     async #showSpread({ left, right, center, side }) {
         this.#panX = 0
@@ -435,13 +532,34 @@ export class FixedLayout extends HTMLElement {
         if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     getContents() {
-        return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
-            doc: frame.contentDocument,
-            // TODO: index, overlayer
-        }))
+        return [this.#center, this.#left, this.#right]
+            .filter(frame => frame && !frame.blank && frame.iframe?.contentDocument)
+            .map(frame => ({
+                doc: frame.iframe.contentDocument,
+                index: frame.index,
+                overlayer: frame.overlayer,
+            }))
+    }
+    get atStart() {
+        if (this.#index < 0) return false
+        if (this.#index > 0) return false
+        if (this.#portrait && this.#side === 'right' && this.#left && !this.#left.blank) return false
+        return true
+    }
+    get atEnd() {
+        const last = (this.#spreads?.length ?? 0) - 1
+        if (last < 0 || this.#index < 0 || this.#index < last) return false
+        if (this.#portrait && this.#side === 'left' && this.#right && !this.#right.blank) return false
+        return true
     }
     destroy() {
         this.#observer.unobserve(this)
+        if (this.#zoomFrame) cancelAnimationFrame(this.#zoomFrame)
+        clearTimeout(this.#zoomIdle)
+        this.#zoomFrame = 0
+        this.#zoomIdle = 0
+        this.#zoomWant = null
+        this.#zoomHold = false
     }
 }
 

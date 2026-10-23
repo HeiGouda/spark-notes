@@ -355,6 +355,12 @@ export const useTabsStore = defineStore("tabs", () => {
     tabs.value.splice(to, 0, tab);
   }
 
+  /** 按分组键的顺序重排标签。同一组里的表保持原来的先后。 */
+  function orderByGroup(keys: string[]) {
+    const rank = new Map(keys.map((k, i) => [k, i]));
+    tabs.value = [...tabs.value].sort((a, b) => (rank.get(groupKey(a.path)) ?? 0) - (rank.get(groupKey(b.path)) ?? 0));
+  }
+
   async function go(delta: number) {
     const target = historyIndex.value + delta;
     const path = history.value[target];
@@ -477,7 +483,7 @@ export const useTabsStore = defineStore("tabs", () => {
   return {
     tabs, activePath, active, canBack, canForward, history, editedTick, savedTick,
     open, openDraft, finalizeDraft, pin, update, setTags, save, saveActive, flushAll, flushUnder, close, closeMany, closeGroup, groupKey, closeAll, closeOthers, closeRight,
-    activate, cycle, reorder, back, forward, remap, reload, dropUnder, restore, resetHistory,
+    activate, cycle, reorder, orderByGroup, back, forward, remap, reload, dropUnder, restore, resetHistory,
     pendingReveal, openAt, onExternalChange, restoring,
   };
 });
