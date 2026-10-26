@@ -50,10 +50,13 @@ describe("电脑阅读进度和格式", () => {
     expect(altName("三体 (2).epub", 3)).toBe("三体 (2) (3).epub");
   });
 
-  it("页边距三档是正文栏最大宽度，旧数字落到最近的一档", () => {
-    expect(readingColumn("标准")).toEqual({ maxInline: "680px", vertMargin: "70px" });
-    expect(readingColumn("窄")).toEqual({ maxInline: "920px", vertMargin: "70px" });
-    expect(readingColumn("宽")).toEqual({ maxInline: "520px", vertMargin: "70px" });
+  it("页边距三档按一行字数乘字号，窗口放不下就收窄，旧数字落到最近的一档", () => {
+    expect(readingColumn("标准")).toEqual({ maxInline: "704px", vertMargin: "72px" });
+    expect(readingColumn("窄")).toEqual({ maxInline: "896px", vertMargin: "44px" });
+    expect(readingColumn("宽")).toEqual({ maxInline: "512px", vertMargin: "108px" });
+    expect(readingColumn("窄", 21)).toEqual({ maxInline: "1176px", vertMargin: "44px" });
+    expect(readingColumn("标准", 21, 2000)).toEqual({ maxInline: "924px", vertMargin: "72px" });
+    expect(readingColumn("宽", 21, 500)).toEqual({ maxInline: "292px", vertMargin: "108px" });
     expect(normalizeDeskMargin("标准")).toBe("标准");
     expect(normalizeDeskMargin("窄")).toBe("窄");
     expect(normalizeDeskMargin("宽")).toBe("宽");

@@ -1,7 +1,7 @@
 /** 电脑端书架和阅读的纯逻辑。进度文字、书名和笔记库选择沿用手机端。 */
 
 import { coverColor } from "../mobile/reader/cover";
-import { DESK_BLOCK_MARGIN, DESK_LEADING, DESK_MARGIN, deskLeadingTier } from "../mobile/reader/style";
+import { DESK_LEADING, DESK_MARGIN, DESK_MARGIN_SIDE, DESK_VERT_MARGIN, deskLeadingTier } from "../mobile/reader/style";
 import { progressLabel } from "../mobile/shelf";
 
 export { progressLabel };
@@ -128,12 +128,17 @@ export function cloudBlockReason(o: { vault: string | null; mode: string; url: s
 }
 
 /**
- * 页边距三档是正文栏的最大宽度，在阅读区里居中。窄 920、标准 680、宽 520。
- * 不再在笔记栏宽 780px 里按百分比收窄，否则窗口变宽时左右留白几乎不变。
- * 上下留白固定，不跟这三档走。
+ * 页边距是一行大约多少字，乘当前字号得到正文栏宽度，在阅读区里居中。
+ * 窄 56 字、标准 44 字、宽 32 字。窗口比这一行更宽时，多出来的是左右留白，一行不会跟着拉长。
+ * 阅读区放不下时收窄，但单侧仍留出一截空隙。没量到宽度时按字数直接算。
  */
-export function readingColumn(margin: DeskMargin): { maxInline: string; vertMargin: string } {
-  return { maxInline: `${DESK_MARGIN[margin]}px`, vertMargin: `${DESK_BLOCK_MARGIN}px` };
+export function readingColumn(margin: DeskMargin, fontSize = READ_FONT_DEFAULT, viewWidth = 0): { maxInline: string; vertMargin: string } {
+  const font = clampReadSize(fontSize);
+  const cap = DESK_MARGIN[margin] * font;
+  const vert = DESK_VERT_MARGIN[margin];
+  if (!(viewWidth > 0)) return { maxInline: `${cap}px`, vertMargin: `${vert}px` };
+  const room = Math.max(Math.round(font * 12), Math.round(viewWidth) - DESK_MARGIN_SIDE[margin] * 2);
+  return { maxInline: `${Math.min(cap, room)}px`, vertMargin: `${vert}px` };
 }
 
 export function clampReadSize(n: number): number {

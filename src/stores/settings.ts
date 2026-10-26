@@ -308,8 +308,15 @@ export const useSettingsStore = defineStore("settings", () => {
     return { ...DEFAULT_VAULT_UI, ...vaults.value[root] };
   }
 
+  /** 拖出去的窗口不写标签页列表，避免盖掉主窗口记下的会话 */
+  let vaultUiPaused = false;
+  function pauseVaultUi() {
+    vaultUiPaused = true;
+  }
+
   /** 界面状态变化频繁，合并后延迟写盘 */
   function patchVaultUi(root: string, patch: Partial<VaultUiState>) {
+    if (vaultUiPaused) return;
     vaults.value = { ...vaults.value, [root]: { ...vaultUi(root), ...patch } };
     clearTimeout(vaultTimer);
     vaultTimer = window.setTimeout(() => void save("vaults", vaults.value), VAULT_UI_SAVE_DELAY);
@@ -326,7 +333,7 @@ export const useSettingsStore = defineStore("settings", () => {
 
   /** 退出前立即写入尚在延迟中的界面状态 */
   async function flushVaultUi() {
-    if (!vaultTimer) return;
+    if (vaultUiPaused || !vaultTimer) return;
     clearTimeout(vaultTimer);
     vaultTimer = 0;
     await save("vaults", vaults.value);
@@ -481,7 +488,7 @@ export const useSettingsStore = defineStore("settings", () => {
     openLastVault, restoreTabs, zoom, editorFontSize, editorLineHeight, editorMaxWidth, editorWidthMode, wheelFontSize, codeLineNumbers, spellcheck, editorFont, vaultList, tidyRules, aiModels, aiDefaultModel, defaultModel,
     setShortcut, resetShortcut, resetAllShortcuts, replaceShortcuts,
     toggleToolbarButton, resetToolbarButtons, pushRecentCommand,
-    hydrate, vaultUi, patchVaultUi, flushVaultUi, diagramView, patchDiagramView, setTheme, toggleDarkTheme, setLastVault, toggleSidebar, toggleToolbar, toggleStatusbar, setHideTransparency,
+    hydrate, vaultUi, patchVaultUi, flushVaultUi, pauseVaultUi, diagramView, patchDiagramView, setTheme, toggleDarkTheme, setLastVault, toggleSidebar, toggleToolbar, toggleStatusbar, setHideTransparency,
     setOpenLastVault, setRestoreTabs, setZoom, patchEditor, rememberVault, forgetVault, setTidyRule, upsertAiModel, removeAiModel, setAiDefaultModel, findModel, contextOf,
   };
 });

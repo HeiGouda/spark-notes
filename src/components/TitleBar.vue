@@ -19,6 +19,7 @@ import { useUiStore } from "../stores/ui";
 import { useReadingStore } from "../stores/reading";
 import { useContextMenuStore } from "../stores/contextMenu";
 import { THEMES, isDarkTheme, themeCommandId, themeName } from "../lib/themes";
+import { detachTab } from "../lib/detachWindow";
 
 const settings = useSettingsStore();
 const tabs = useTabsStore();
@@ -235,9 +236,11 @@ function onTabMenu(e: MouseEvent, item: (typeof items.value)[number]) {
 
 const dragFrom = ref<number | null>(null);
 const dropAt = ref<number | null>(null);
+let droppedOnTab = false;
 
 function onTabDragStart(e: DragEvent, idx: number) {
   dragFrom.value = idx;
+  droppedOnTab = false;
   e.dataTransfer?.setData("application/x-ttnote-tab", String(idx));
   if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
 }
@@ -249,12 +252,27 @@ function onTabDragOver(e: DragEvent, idx: number) {
 }
 
 function onTabDrop(idx: number) {
+  droppedOnTab = true;
   const from = dragFrom.value;
   dragFrom.value = dropAt.value = null;
   if (from === null || from === idx) return;
   const a = items.value[from];
   const b = items.value[idx];
   if (a && b) tabs.reorder(a.idx, b.idx);
+}
+
+function onTabDragEnd(item: (typeof items.value)[number]) {
+  const started = dragFrom.value !== null;
+  const reorder = droppedOnTab;
+  droppedOnTab = false;
+  dragFrom.value = dropAt.value = null;
+  if (!started || reorder) return;
+  if (item.tab.draft) {
+    useNoticeStore().inform("这篇还没保存到文件，不能拖出去");
+    return;
+  }
+  const path = item.book ? item.group : item.tab.path;
+  void detachTab(path, item.name);
 }
 
 function onEsc(e: KeyboardEvent) {
@@ -307,7 +325,7 @@ function onEsc(e: KeyboardEvent) {
         @dragstart="onTabDragStart($event, index)"
         @dragover="onTabDragOver($event, index)"
         @drop.prevent="onTabDrop(index)"
-        @dragend="dragFrom = dropAt = null"
+        @dragend="onTabDragEnd(item)"
       >
         <Icon v-if="item.book" class="tab-kind" name="book" sm />
         <Icon v-else-if="item.tab.kind !== 'note'" class="tab-kind" :name="DOC_ICON[item.tab.kind]" sm />

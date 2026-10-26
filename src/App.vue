@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message } from "@tauri-apps/plugin-dialog";
+import { detachedLaunch } from "./lib/detach";
 import IconSprite from "./components/IconSprite.vue";
 import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
@@ -117,6 +118,7 @@ function onKeyDown(e: KeyboardEvent) {
 
 let unlistenClose: (() => void) | null = null;
 let unlistenQuit: (() => void) | null = null;
+const detached = detachedLaunch(window.location.search);
 
 /** 文件拖到编辑器以外的区域时，阻止 WebView 直接打开该文件 */
 function blockFileDrop(e: DragEvent) {
@@ -134,10 +136,10 @@ onMounted(async () => {
     if (missed.length) await message(missed.join("\n"), { title: "阅读进度没能上传", kind: "warning" });
     const saved = await tabs.flushAll();
     if (!saved) {
-      const quit = await ask("有笔记保存失败，退出将丢失这些修改。仍要退出吗？", {
+      const quit = await ask(detached ? "有笔记保存失败，关闭这个窗口将丢失这些修改。仍要关闭吗？" : "有笔记保存失败，退出将丢失这些修改。仍要退出吗？", {
         title: "Spark",
         kind: "warning",
-        okLabel: "放弃修改并退出",
+        okLabel: detached ? "放弃修改并关闭" : "放弃修改并退出",
         cancelLabel: "取消",
       });
       if (!quit) {
@@ -145,6 +147,8 @@ onMounted(async () => {
         return;
       }
     }
+    const lastWindow = (await getAllWindows()).length <= 1;
+    if (detached && !lastWindow) return;
     const gitErr = await useGitStore().commitOnExit();
     if (!gitErr) return;
     const quit = await ask(`${gitErr}。仍要退出吗？`, {

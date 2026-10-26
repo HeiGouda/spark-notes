@@ -236,17 +236,31 @@ async function goBookEdge(edge: "start" | "end") {
   await view.goToFraction(edge === "start" ? 0 : 1);
 }
 
+let laidView: FoliateView | null = null;
+let layoutKey = "";
+
 function applyLayout() {
   const r = view?.renderer;
   if (!r || !tab.value || !view) return;
+  if (view !== laidView) {
+    laidView = view;
+    layoutKey = "";
+  }
   const colors = READER_THEMES[reading.readerTheme];
-  r.style.background = colors.bg;
   if (view.isFixedLayout) {
+    const fixedKey = `fixed:${colors.bg}`;
+    if (layoutKey === fixedKey) return;
+    layoutKey = fixedKey;
+    r.style.background = colors.bg;
     r.removeAttribute("data-leading");
     return;
   }
-  const box = readingColumn(reading.margin);
+  const box = readingColumn(reading.margin, reading.size, host.value?.clientWidth ?? 0);
   const mode: ReadFlow = reading.bookFlow(tab.value.id, false);
+  const key = `${box.maxInline}|${box.vertMargin}|${mode}|${reading.size}|${reading.leading}|${reading.font}|${reading.readerTheme}`;
+  if (key === layoutKey) return;
+  layoutKey = key;
+  r.style.background = colors.bg;
   // 栏宽最后写。它会触发布局；行距样式要先写上，否则竖排书会按旧方向排完就不再重排
   r.setAttribute("data-leading", DESK_LEADING[reading.leading]);
   r.setAttribute("flow", mode === "scroll" ? "scrolled" : "paginated");
@@ -753,7 +767,7 @@ function onDocClick(doc: Document) {
   if (!wiredDocs.has(doc)) {
     wiredDocs.add(doc);
     const onDown = () => {
-      tocOpen.value = tocOpenAfterPointer(tocOpen.value, false);
+      closeFloatingFromBook();
     };
     doc.addEventListener("mousedown", onDown, true);
     unlistenDocs.push(() => doc.removeEventListener("mousedown", onDown, true));
@@ -768,12 +782,26 @@ function onDocClick(doc: Document) {
   doc.addEventListener("wheel", (ev) => onWheel(ev, doc), { passive: false });
 }
 
+function pointerElement(t: EventTarget | null): Element | null {
+  if (t instanceof Element) return t;
+  if (t instanceof Node) return t.parentElement;
+  return null;
+}
+
+/** 点在书页正文上。正文在 iframe 里，外层文档收不到这次点击。 */
+function closeFloatingFromBook() {
+  if (tocOpen.value) tocOpen.value = false;
+  if (settingsOpen.value) settingsOpen.value = false;
+  if (findOpen.value) closeFind();
+  if (footnote.value) footnote.value = "";
+}
+
 function onPointerDown(e: MouseEvent) {
-  const t = e.target;
-  if (!(t instanceof Node)) return;
-  if (tocOpen.value) tocOpen.value = tocOpenAfterPointer(tocOpen.value, t instanceof Element && !!t.closest(".book-toc, .book-toc-btn"));
-  if (settingsOpen.value && !(t instanceof Element && t.closest(".book-pop, .book-set-btn"))) settingsOpen.value = false;
-  if (footnote.value && !(t instanceof Element && t.closest(".book-note"))) footnote.value = "";
+  const el = pointerElement(e.target);
+  if (tocOpen.value) tocOpen.value = tocOpenAfterPointer(tocOpen.value, !!el?.closest(".book-toc, .book-toc-btn"));
+  if (settingsOpen.value) settingsOpen.value = tocOpenAfterPointer(settingsOpen.value, !!el?.closest(".book-pop, .book-set-btn"));
+  if (findOpen.value && !el?.closest(".book-find")) closeFind();
+  if (footnote.value && !el?.closest(".book-note")) footnote.value = "";
 }
 
 watch(() => [reading.size, reading.leading, reading.margin, reading.font, reading.readerTheme, tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : ""] as const, () => {

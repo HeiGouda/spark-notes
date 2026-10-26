@@ -201,16 +201,16 @@ export const useVaultStore = defineStore("vault", () => {
     void setFavorites(list);
   }
 
-  async function openVault(path: string): Promise<boolean> {
+  async function openVault(path: string, opts: { restore?: boolean } = {}): Promise<boolean> {
     switching.value = true;
     try {
-      return await doOpenVault(path);
+      return await doOpenVault(path, opts.restore !== false);
     } finally {
       switching.value = false;
     }
   }
 
-  async function doOpenVault(path: string): Promise<boolean> {
+  async function doOpenVault(path: string, restore: boolean): Promise<boolean> {
     const tabs = useTabsStore();
     if (!(await tabs.closeAll())) return false;
     tabs.resetHistory();
@@ -252,7 +252,7 @@ export const useVaultStore = defineStore("vault", () => {
     }
     void search.syncNow();
     void api.retainPrune(path).catch((e) => notice().report("清理过期的历史版本或回收站失败", e));
-    await tabs.restore(settings.restoreTabs ? ui.tabs : [], settings.restoreTabs ? ui.active : null);
+    if (restore) await tabs.restore(settings.restoreTabs ? ui.tabs : [], settings.restoreTabs ? ui.active : null);
     return true;
   }
 

@@ -1,5 +1,6 @@
-import { createApp, nextTick } from "vue";
+import { createApp, nextTick, watch } from "vue";
 import { createPinia } from "pinia";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "@milkdown/kit/prose/view/style/prosemirror.css";
 import "@milkdown/kit/prose/tables/style/tables.css";
@@ -14,7 +15,11 @@ import { useVaultStore } from "./stores/vault";
 import { useNoticeStore } from "./stores/notice";
 import { registerAppCommands } from "./appCommands";
 import { installBossKey } from "./lib/bossKey";
+import { detachedLaunch } from "./lib/detach";
 import { installGit, installSessionPersistence, installVaultEvents } from "./session";
+import { useTabsStore } from "./stores/tabs";
+import { useGitStore } from "./stores/git";
+import { useWebdavStore } from "./stores/webdav";
 
 async function bootstrap() {
   const pinia = createPinia();
@@ -30,15 +35,31 @@ async function bootstrap() {
   // 窗口默认隐藏（tauri.conf.json visible:false），主题应用后再显示，避免启动闪白
   applyTheme(settings.theme);
   registerAppCommands();
-  installBossKey();
-  installSessionPersistence();
-  installGit();
+  const detach = detachedLaunch(window.location.search);
+  if (detach) settings.pauseVaultUi();
+  else {
+    installBossKey();
+    installSessionPersistence();
+    installGit();
+    await listen("spark-note-saved", () => {
+      useWebdavStore().scheduleAfterSave();
+      useGitStore().onExternalChange();
+    });
+  }
   await installVaultEvents();
   app.mount("#app");
   if (loadError) useNoticeStore().report("读取设置失败，已使用默认设置", loadError);
   await nextTick();
   await getCurrentWindow().show();
-  if (settings.openLastVault && settings.lastVault) await useVaultStore().openVault(settings.lastVault);
+  if (detach) {
+    watch(() => useTabsStore().savedTick, () => {
+      void emit("spark-note-saved");
+    });
+    const opened = await useVaultStore().openVault(detach.vault, { restore: false });
+    if (opened) await useTabsStore().open(detach.doc);
+  } else if (settings.openLastVault && settings.lastVault) {
+    await useVaultStore().openVault(settings.lastVault);
+  }
 }
 
 bootstrap().catch(async (e) => {

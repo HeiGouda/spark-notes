@@ -59,13 +59,17 @@ const OLD_DESK_LEADING: Record<string, keyof typeof DESK_LEADING> = {
 };
 
 /**
- * 电脑阅读的三档页边距，是正文栏最大宽度（px），在阅读区里居中。窄是较宽的一栏。
+ * 电脑阅读的三档页边距，是一行大约多少个字。栏宽再用当前字号乘出来，在阅读区里居中。
+ * 窄最长，以正文铺到阅读区里那条红框为准（大约 56 字）。标准和宽按同样比例收短。
  * 手机仍是 4% / 7% / 12%，不使用这组数。
  */
-export const DESK_MARGIN = { 窄: 920, 标准: 680, 宽: 520 } as const;
+export const DESK_MARGIN = { 窄: 56, 标准: 44, 宽: 32 } as const;
 
-/** 上下留白。页边距三档只改栏宽。沿用原先「标准」在 780px 栏上的上下留白。 */
-export const DESK_BLOCK_MARGIN = 70;
+/** 上下留白（px）。页边距越宽，上下也越松。 */
+export const DESK_VERT_MARGIN = { 窄: 44, 标准: 72, 宽: 108 } as const;
+
+/** 阅读区比目标栏宽更窄时，单侧至少留出的空隙（px）。窄只留一细条，才能铺到基准框。 */
+export const DESK_MARGIN_SIDE = { 窄: 8, 标准: 64, 宽: 104 } as const;
 
 /** 行距只有紧凑、标准、宽松。旧的自由倍数和上一版三档落到最接近的一档，对不上时用标准。 */
 export function deskLeadingTier(raw: unknown): keyof typeof DESK_LEADING {
