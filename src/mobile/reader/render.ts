@@ -31,6 +31,7 @@ export interface RenderOptions {
 interface Env {
   opts: RenderOptions;
   headings: Heading[];
+  images: number;
 }
 
 interface HastNode {
@@ -156,7 +157,14 @@ function imageRule(fallback: RendererRule): RendererRule {
     const token = tokens[idx];
     const rel = vaultPath(token.attrGet("src") ?? "", env.opts.path);
     if (rel) token.attrSet("src", env.opts.resolveAsset(rel));
-    token.attrSet("loading", "lazy");
+    env.images += 1;
+    // 解码不占主线程。只有第一张图可能在首屏，其余延后
+    token.attrSet("decoding", "async");
+    if (env.images === 1) token.attrSet("fetchpriority", "high");
+    else {
+      token.attrSet("loading", "lazy");
+      token.attrSet("fetchpriority", "low");
+    }
     return fallback(tokens, idx, options, env, self);
   };
 }
@@ -284,7 +292,7 @@ function labelThoughts(body: string): string {
 
 export function renderNote(source: string, opts: RenderOptions): Rendered {
   const { frontMatter, body } = splitFrontMatter(source);
-  const env: Env = { opts, headings: [] };
+  const env: Env = { opts, headings: [], images: 0 };
   // 读书笔记里记位置的注释紧跟在引用块后面，不去掉会被当成引用的正文显示出来
   const marked = SPARK_ANNO_LINE.test(body);
   SPARK_ANNO_LINE.lastIndex = 0;

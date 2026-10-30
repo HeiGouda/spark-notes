@@ -10,6 +10,7 @@ import { presetOf } from "../lib/ai";
 import { fuzzyMatch } from "../lib/fuzzy";
 import { renderMarkdown } from "../lib/markdown";
 import { insertAtCursor } from "../editor/markdownEdit";
+import { openImageLightbox } from "../editor/imageLightbox";
 import { useChatStore } from "../stores/chat";
 import { useEditorStore } from "../stores/editor";
 import { useNoticeStore } from "../stores/notice";
@@ -103,6 +104,12 @@ async function saveAsNote(m: ChatMsg) {
 
 /** 回复里的链接用系统浏览器打开 */
 function onThreadClick(e: MouseEvent) {
+  const img = (e.target as HTMLElement).closest("img");
+  if (img instanceof HTMLImageElement && img.src) {
+    e.preventDefault();
+    openImageLightbox(img.currentSrc || img.src, img.alt);
+    return;
+  }
   const a = (e.target as HTMLElement).closest("a");
   if (!a) return;
   e.preventDefault();

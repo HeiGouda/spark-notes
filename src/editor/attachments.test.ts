@@ -3,11 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Editor } from "@milkdown/kit/core";
 import { createEditor, readMarkdown } from "./createEditor";
 import { attachmentName, clipboardFiles, handlePaste, imageFailReason, insertAttachments, isImageName, joinImageTitle, splitImageTitle } from "./attachments";
+import { closeImageLightbox } from "./imageLightbox";
 import type { EditorView } from "@milkdown/kit/prose/view";
 
 let editor: Editor | null = null;
 
 afterEach(async () => {
+  closeImageLightbox();
   await editor?.destroy();
   editor = null;
   document.body.innerHTML = "";
@@ -47,7 +49,7 @@ describe("图片宽度", () => {
     expect(joinImageTitle("", 10)).toBe("w=48");
   });
 
-  it("打开时按记下的宽度显示，放大后写回 Markdown", async () => {
+  it("打开时按记下的宽度显示，拖动右下角松手后才写回 Markdown", async () => {
     const root = document.createElement("div");
     document.body.append(root);
     editor = await createEditor({
@@ -62,9 +64,43 @@ describe("图片宽度", () => {
     const img = root.querySelector("img") as HTMLImageElement;
     expect(img.style.width).toBe("240px");
     expect(img.getAttribute("src")).toBe("asset://resolved/a.png");
-    (root.querySelectorAll(".img-zoom")[1] as HTMLButtonElement).click();
+    expect(root.querySelector(".img-zoom")).toBeNull();
+    expect(img.decoding).toBe("async");
+    expect(img.loading).toBe("eager");
+    expect(img.getAttribute("fetchpriority")).toBe("high");
+    const handle = root.querySelector(".img-resize") as HTMLElement;
+    handle.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 0, clientY: 0 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 60, clientY: 0 }));
+    expect(img.style.width).toBe("240px");
+    expect(readMarkdown(editor)).toContain("w=240");
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: 60, clientY: 0 }));
     expect(readMarkdown(editor)).toContain("w=300");
-    expect((root.querySelector("img") as HTMLImageElement).style.width).toBe("300px");
+    expect(img.style.width).toBe("300px");
+    expect(img.style.transform).toBe("");
+  });
+
+  it("第一张图优先加载，后面的图延后；点击图片打开灯箱", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    editor = await createEditor({
+      root,
+      markdown: "![甲](a.png)\n\n![乙](b.png)\n",
+      onChange: () => {},
+      onCursor: () => {},
+      onWords: () => {},
+      onError: () => {},
+      attachments: { resolve: (src) => `asset://resolved/${src}`, save: async () => ({ link: "", name: "", isImage: true }) },
+    });
+    const imgs = [...root.querySelectorAll("img")] as HTMLImageElement[];
+    expect(imgs.map((img) => img.loading)).toEqual(["eager", "lazy"]);
+    expect(imgs.map((img) => img.getAttribute("fetchpriority"))).toEqual(["high", "low"]);
+    expect(imgs.every((img) => img.decoding === "async")).toBe(true);
+    imgs[0].click();
+    const box = document.querySelector(".img-lightbox");
+    expect(box).not.toBeNull();
+    expect((box?.querySelector("img") as HTMLImageElement).getAttribute("src")).toBe("asset://resolved/a.png");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(document.querySelector(".img-lightbox")).toBeNull();
   });
 });
 

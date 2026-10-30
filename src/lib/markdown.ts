@@ -24,6 +24,10 @@ function hastToHtml(nodes: HastNode[]): string {
     .join("");
 }
 
+interface MdEnv {
+  images?: number;
+}
+
 const md: MarkdownIt = new MarkdownIt({
   html: false,
   linkify: true,
@@ -42,6 +46,19 @@ const md: MarkdownIt = new MarkdownIt({
     return `<pre class="md-code">${label}<code>${body}</code></pre>`;
   },
 });
+
+const renderImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, options, env: MdEnv, self) => {
+  const token = tokens[idx];
+  const n = (env.images = (env.images ?? 0) + 1);
+  token.attrSet("decoding", "async");
+  if (n === 1) token.attrSet("fetchpriority", "high");
+  else {
+    token.attrSet("loading", "lazy");
+    token.attrSet("fetchpriority", "low");
+  }
+  return renderImage(tokens, idx, options, env, self);
+};
 
 export function renderMarkdown(text: string): string {
   return md.render(text);

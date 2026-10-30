@@ -5,6 +5,7 @@ import { imageSchema } from "@milkdown/kit/preset/commonmark";
 import type { EditorView, NodeView } from "@milkdown/kit/prose/view";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import type { Node } from "@milkdown/kit/prose/model";
+import { openImageLightbox } from "./imageLightbox";
 
 /** 保存好的附件：link 为相对笔记所在目录的路径 */
 export interface SavedAttachment {
@@ -157,128 +158,147 @@ export function handleDrop(host: AttachmentHost) {
   };
 }
 
-function zoomButton(label: string): HTMLButtonElement {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "img-zoom";
-  b.textContent = label;
-  b.title = label;
-  return b;
-}
-
-/** 图片节点视图：相对路径转成可显示的地址；选中后可放大、缩小或拖动右下角，宽度写回 Markdown */
+/** 图片节点视图：相对路径转成可显示的地址。点击打开灯箱；选中后拖动右下角，松手才把宽度写回 Markdown */
 export function imageView(host: AttachmentHost) {
-  return $view(imageSchema.node, () => (initial, view, getPos): NodeView => {
-    let node: Node = initial;
-    const wrap = document.createElement("span");
-    wrap.className = "img-frame";
-    wrap.contentEditable = "false";
-    const img = document.createElement("img");
-    img.draggable = false;
-    const fallback = document.createElement("span");
-    fallback.className = "img-fallback";
-    const markBroken = (broken: boolean) => {
-      img.classList.toggle("is-broken", broken);
-      wrap.classList.toggle("is-broken", broken);
-      fallback.textContent = broken ? imageFailReason(String(node.attrs.src ?? "")) : "";
-    };
-    img.addEventListener("load", () => markBroken(false));
-    img.addEventListener("error", () => {
-      markBroken(true);
-      console.warn("图片加载失败", node.attrs.src, img.src);
-    });
-    const tools = document.createElement("span");
-    tools.className = "img-tools";
-    tools.contentEditable = "false";
-    const zoomOut = zoomButton("缩小");
-    const zoomIn = zoomButton("放大");
-    tools.append(zoomOut, zoomIn);
-    const handle = document.createElement("span");
-    handle.className = "img-resize";
-    handle.title = "拖动调整大小";
-    wrap.append(img, fallback, tools, handle);
-
-    const render = () => {
-      const next = host.resolve(node.attrs.src as string);
-      if (img.dataset.src !== next) {
-        img.dataset.src = next;
-        markBroken(false);
-        img.src = next;
-      }
-      img.alt = (node.attrs.alt as string) ?? "";
-      const meta = splitImageTitle(node.attrs.title);
-      const where = meta.title || String(node.attrs.src ?? "");
-      if (where) img.title = where;
-      else img.removeAttribute("title");
-      if (meta.width) img.style.width = `${meta.width}px`;
-      else img.style.removeProperty("width");
-    };
-    render();
-
-    const shownWidth = () => splitImageTitle(node.attrs.title).width ?? (Math.round(img.getBoundingClientRect().width) || 240);
-
-    const commit = (width: number) => {
-      const pos = getPos();
-      if (pos == null) return;
-      const title = joinImageTitle(node.attrs.title, width);
-      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, title }));
-      view.focus();
-    };
-
-    zoomOut.addEventListener("mousedown", (e) => e.preventDefault());
-    zoomIn.addEventListener("mousedown", (e) => e.preventDefault());
-    zoomOut.addEventListener("click", () => commit(shownWidth() * 0.8));
-    zoomIn.addEventListener("click", () => commit(shownWidth() * 1.25));
-
-    let move: ((ev: MouseEvent) => void) | null = null;
-    let up: ((ev: MouseEvent) => void) | null = null;
-    const stopDrag = () => {
-      if (move) window.removeEventListener("mousemove", move);
-      if (up) window.removeEventListener("mouseup", up);
-      move = null;
-      up = null;
-    };
-    handle.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startX = e.clientX;
-      const startW = shownWidth();
-      move = (ev) => {
-        img.style.width = `${clampImageWidth(startW + ev.clientX - startX)}px`;
+  return $view(imageSchema.node, () => {
+    // 同一篇笔记里只有第一张图抢首屏，其余交给浏览器延后
+    let ordinal = 0;
+    return (initial, view, getPos): NodeView => {
+      const eager = ordinal++ === 0;
+      let node: Node = initial;
+      const wrap = document.createElement("span");
+      wrap.className = "img-frame";
+      wrap.contentEditable = "false";
+      const img = document.createElement("img");
+      img.draggable = false;
+      img.decoding = "async";
+      const fallback = document.createElement("span");
+      fallback.className = "img-fallback";
+      const markBroken = (broken: boolean) => {
+        img.classList.toggle("is-broken", broken);
+        wrap.classList.toggle("is-broken", broken);
+        fallback.textContent = broken ? imageFailReason(String(node.attrs.src ?? "")) : "";
       };
-      up = (ev) => {
-        const next = clampImageWidth(startW + ev.clientX - startX);
-        stopDrag();
-        commit(next);
-      };
-      window.addEventListener("mousemove", move);
-      window.addEventListener("mouseup", up);
-    });
+      img.addEventListener("load", () => markBroken(false));
+      img.addEventListener("error", () => {
+        markBroken(true);
+        console.warn("图片加载失败", node.attrs.src, img.src);
+      });
+      const handle = document.createElement("span");
+      handle.className = "img-resize";
+      handle.title = "拖动调整大小";
+      wrap.append(img, fallback, handle);
 
-    return {
-      dom: wrap,
-      update(next) {
-        if (next.type !== node.type) return false;
-        node = next;
-        render();
-        return true;
-      },
-      selectNode() {
-        wrap.classList.add("is-selected");
-      },
-      deselectNode() {
-        wrap.classList.remove("is-selected");
-      },
-      stopEvent(e) {
-        const t = e.target as globalThis.Node | null;
-        return !!t && (tools.contains(t) || handle.contains(t));
-      },
-      ignoreMutation() {
-        return true;
-      },
-      destroy() {
-        stopDrag();
-      },
+      let dragging = false;
+      const render = () => {
+        const next = host.resolve(node.attrs.src as string);
+        if (img.dataset.src !== next) {
+          img.dataset.src = next;
+          markBroken(false);
+          img.loading = eager ? "eager" : "lazy";
+          img.setAttribute("fetchpriority", eager ? "high" : "low");
+          img.src = next;
+        }
+        img.alt = (node.attrs.alt as string) ?? "";
+        const meta = splitImageTitle(node.attrs.title);
+        const where = meta.title || String(node.attrs.src ?? "");
+        if (where) img.title = where;
+        else img.removeAttribute("title");
+        if (meta.width) img.style.width = `${meta.width}px`;
+        else img.style.removeProperty("width");
+        if (!dragging) {
+          img.style.transform = "";
+          img.style.transformOrigin = "";
+          handle.style.transform = "";
+        }
+      };
+      render();
+
+      const shownWidth = () => splitImageTitle(node.attrs.title).width ?? (Math.round(img.getBoundingClientRect().width) || 240);
+
+      const commit = (width: number) => {
+        const pos = getPos();
+        if (pos == null) return;
+        const title = joinImageTitle(node.attrs.title, width);
+        view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, title }));
+        view.focus();
+      };
+
+      img.addEventListener("click", (e) => {
+        if (wrap.classList.contains("is-broken") || !img.getAttribute("src")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openImageLightbox(img.currentSrc || img.src, img.alt);
+      });
+
+      let move: ((ev: MouseEvent) => void) | null = null;
+      let up: ((ev: MouseEvent) => void) | null = null;
+      let raf = 0;
+      const stopDrag = () => {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+        dragging = false;
+        if (move) window.removeEventListener("mousemove", move);
+        if (up) window.removeEventListener("mouseup", up);
+        move = null;
+        up = null;
+      };
+      handle.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startW = shownWidth();
+        const ratio = (img.offsetHeight || startW) / startW;
+        let next = startW;
+        dragging = true;
+        const paint = () => {
+          raf = 0;
+          img.style.transformOrigin = "top left";
+          img.style.transform = `scale(${next / startW})`;
+          const dx = next - startW;
+          handle.style.transform = `translate(${dx}px, ${dx * ratio}px)`;
+        };
+        move = (ev) => {
+          next = clampImageWidth(startW + ev.clientX - startX);
+          if (!raf) raf = requestAnimationFrame(paint);
+        };
+        up = () => {
+          const width = next;
+          stopDrag();
+          img.style.transform = "";
+          img.style.transformOrigin = "";
+          handle.style.transform = "";
+          commit(width);
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      });
+
+      return {
+        dom: wrap,
+        update(next) {
+          if (next.type !== node.type) return false;
+          node = next;
+          render();
+          return true;
+        },
+        selectNode() {
+          wrap.classList.add("is-selected");
+        },
+        deselectNode() {
+          wrap.classList.remove("is-selected");
+        },
+        stopEvent(e) {
+          const t = e.target as globalThis.Node | null;
+          return !!t && handle.contains(t);
+        },
+        ignoreMutation() {
+          return true;
+        },
+        destroy() {
+          stopDrag();
+        },
+      };
     };
   });
 }

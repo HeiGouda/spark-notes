@@ -88,4 +88,15 @@ describe("Markdown 显示", () => {
   it("不允许 javascript: 链接", () => {
     expect(renderMarkdown("[x](javascript:alert(1))")).not.toContain('href="javascript');
   });
+
+  it("第一张图优先解码，后面的图延后", () => {
+    const html = renderMarkdown("![甲](a.png)\n\n![乙](b.png)");
+    const [first, second] = html.split("b.png");
+    expect(first).toContain('decoding="async"');
+    expect(first).toContain('fetchpriority="high"');
+    expect(first).not.toContain("loading=");
+    expect(second).toContain('decoding="async"');
+    expect(second).toContain('loading="lazy"');
+    expect(second).toContain('fetchpriority="low"');
+  });
 });

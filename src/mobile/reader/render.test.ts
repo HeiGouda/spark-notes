@@ -85,11 +85,17 @@ describe("文件头和标签", () => {
 describe("图片", () => {
   it("相对路径按笔记所在文件夹换成本地地址，网址图片原样保留", () => {
     const el = dom(render("![架构](周报.assets/架构图.png)\n\n![](../assets/a.png)\n\n![](https://example.com/b.png)").html);
-    expect([...el.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual([
+    const imgs = [...el.querySelectorAll("img")];
+    expect(imgs.map((i) => i.getAttribute("src"))).toEqual([
       "asset://工作/周报.assets/架构图.png",
       "asset://assets/a.png",
       "https://example.com/b.png",
     ]);
+    expect(imgs.map((i) => i.getAttribute("decoding"))).toEqual(["async", "async", "async"]);
+    expect(imgs[0].getAttribute("loading")).toBeNull();
+    expect(imgs[0].getAttribute("fetchpriority")).toBe("high");
+    expect(imgs.slice(1).map((i) => i.getAttribute("loading"))).toEqual(["lazy", "lazy"]);
+    expect(imgs.slice(1).every((i) => i.getAttribute("fetchpriority") === "low")).toBe(true);
   });
 });
 

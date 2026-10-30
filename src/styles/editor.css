@@ -56,16 +56,16 @@
 .pm img { max-width: 100%; vertical-align: bottom }
 .pm .img-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; vertical-align: bottom }
 .pm .img-frame.is-selected { outline: 2px solid var(--accent); outline-offset: 2px }
-.pm .img-tools { display: none; position: absolute; left: 4px; top: 4px; z-index: 2; gap: 4px }
-.pm .img-frame.is-selected .img-tools { display: flex }
-.pm .img-zoom { height: 22px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper); color: var(--ink-2); font: 12px var(--f-ui); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, .12) }
-.pm .img-zoom:hover { border-color: var(--accent); color: var(--accent) }
+.pm .img-frame:not(.is-broken) img { cursor: zoom-in }
 .pm .img-resize { display: none; position: absolute; right: 4px; bottom: 4px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 2px; background: var(--paper); cursor: nwse-resize }
 .pm .img-frame.is-selected .img-resize { display: block }
 .pm img.is-broken { display: inline-block; min-width: 220px; min-height: 64px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: 4px; color: var(--muted); font-size: 12px }
 .pm .img-fallback { display: none; position: absolute; inset: 0; align-items: center; padding: 8px 12px; color: var(--muted); font: 12px/1.4 var(--f-ui); pointer-events: none }
-.pm .img-frame.is-selected.is-broken .img-fallback { padding-top: 30px }
 .pm .img-frame.is-broken .img-fallback { display: flex }
+.img-lightbox { position: fixed; inset: 0; z-index: 85; overflow: hidden; background: rgba(10, 12, 18, .82); cursor: zoom-out; touch-action: none }
+.img-lightbox.is-zoomed { cursor: grab }
+.img-lightbox.is-panning { cursor: grabbing }
+.img-lightbox img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; pointer-events: none; will-change: transform }
 .pm ul, .pm ol { margin: 0 0 14px; padding-left: 24px }
 .pm ul { list-style: disc }
 .pm ol { list-style: decimal }
