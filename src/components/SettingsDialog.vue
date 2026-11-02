@@ -9,7 +9,7 @@ import type { SyncDirection } from "../lib/api";
 import { firstStep, serializeSyncConfig, useWebdavStore, type SyncMode } from "../stores/webdav";
 import { useGitStore } from "../stores/git";
 import { useNoticeStore } from "../stores/notice";
-import { EDITOR_FONT_MAX, EDITOR_FONT_MIN, useSettingsStore, type EditorWidthMode } from "../stores/settings";
+import { EDITOR_FONT_MAX, EDITOR_FONT_MIN, useSettingsStore, ZOOM_STOPS, type EditorWidthMode } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
 import { NEED_VAULT_FOR_SYNC, useVaultStore } from "../stores/vault";
 import { TIDY_RULES } from "../editor/tidy";
@@ -305,7 +305,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <p class="git-hint">0% 为不透明，100% 为完全透明。只在一键隐藏后让背景变淡，文字保持清晰。这时窗口没有阴影，也可以缩到任意大小。</p>
             <div class="git-row">界面缩放
               <select class="set-select" :value="settings.zoom" @change="settings.setZoom(Number(($event.target as HTMLSelectElement).value))">
-                <option v-for="n in [80, 90, 100, 110, 125, 150]" :key="n" :value="n">{{ n }}%</option>
+                <option v-for="n in ZOOM_STOPS" :key="n" :value="n">{{ n }}%</option>
               </select>
             </div>
           </div>

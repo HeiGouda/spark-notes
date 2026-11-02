@@ -331,6 +331,9 @@ export function registerAppCommands(): void {
     },
     { id: "view.toggleToolbar", title: "显示/隐藏格式工具栏", category: "视图", defaultShortcut: null, run: () => settings.toggleToolbar() },
     { id: "view.toggleStatusbar", title: "显示/隐藏状态栏", category: "视图", defaultShortcut: null, run: () => settings.toggleStatusbar() },
+    { id: "view.zoomIn", title: "放大", category: "视图", defaultShortcut: "Ctrl+=", run: () => settings.stepZoom(1) },
+    { id: "view.zoomOut", title: "缩小", category: "视图", defaultShortcut: "Ctrl+-", run: () => settings.stepZoom(-1) },
+    { id: "view.zoomReset", title: "重置缩放", category: "视图", defaultShortcut: null, run: () => settings.setZoom(100) },
     {
       id: "view.hideChrome",
       title: "一键隐藏",

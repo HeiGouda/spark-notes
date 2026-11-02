@@ -37,6 +37,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+# 与当前 Tauri / wry 使用的 WebView2 绑定保持同一版
+webview2-com = "0.38.2"
+windows-core = "0.61"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

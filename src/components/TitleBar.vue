@@ -87,9 +87,9 @@ const MENU: MenuEntry[] = [
         ]),
       },
       { kind: "sep" },
-      { kind: "item", label: "放大" },
-      { kind: "item", label: "缩小" },
-      { kind: "item", label: "重置缩放" },
+      { kind: "item", label: "放大", command: "view.zoomIn" },
+      { kind: "item", label: "缩小", command: "view.zoomOut" },
+      { kind: "item", label: "重置缩放", command: "view.zoomReset" },
     ],
   },
   {

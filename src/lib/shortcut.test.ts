@@ -37,6 +37,13 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ code: "ArrowLeft", key: "ArrowLeft", altKey: true }), "Alt+←")).toBe(true);
     expect(matchShortcut(key({ code: "Tab", key: "Tab", shiftKey: true }), "Shift+Tab")).toBe(true);
   });
+  it("等号和减号按物理键，Shift 不并进 Ctrl+=", () => {
+    expect(matchShortcut(key({ code: "Equal", key: "=", ctrlKey: true }), "Ctrl+=")).toBe(true);
+    expect(matchShortcut(key({ code: "Equal", key: "+", ctrlKey: true, shiftKey: true }), "Ctrl+=")).toBe(false);
+    expect(matchShortcut(key({ code: "Minus", key: "-", ctrlKey: true }), "Ctrl+-")).toBe(true);
+    expect(matchShortcut(key({ code: "Minus", key: "_", ctrlKey: true, shiftKey: true }), "Ctrl+-")).toBe(false);
+    expect(matchShortcut(key({ code: "Digit0", key: "0", ctrlKey: true }), "Ctrl+0")).toBe(true);
+  });
 });
 
 describe("eventToShortcut", () => {

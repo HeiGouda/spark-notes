@@ -12,9 +12,11 @@ import { DESK_LEADING, READER_THEMES, isReaderTheme, readerChromeVars, readerCss
 import { horizontalPunct } from "../mobile/reader/punct";
 import serifFont from "../mobile/fonts/NotoSerifSC-Regular-gb2312.woff2?url";
 import kaiFont from "../mobile/fonts/LXGWWenKai-Regular-gb2312.woff2?url";
+import { dispatchShortcut, isEnabled, runCommand } from "../lib/commands";
 import { useNoticeStore } from "../stores/notice";
 import { useReadingStore } from "../stores/reading";
 import { useSettingsStore } from "../stores/settings";
+import { useUiStore } from "../stores/ui";
 
 interface TocItem { label?: string; href?: unknown; subitems?: TocItem[] }
 interface FoliateView extends HTMLElement {
@@ -60,6 +62,7 @@ const FONT_FILES = { serif: new URL(serifFont, location.href).href, kai: new URL
 const MARK = "foliate-search:";
 
 const reading = useReadingStore();
+const ui = useUiStore();
 const settings = useSettingsStore();
 const notice = useNoticeStore();
 const tab = computed(() => reading.activeBook);
@@ -649,6 +652,17 @@ function runBookKey(key: string, doc?: Document | null, mod?: { ctrl?: boolean; 
   return true;
 }
 
+/** 书页在 iframe 里，外层窗口收不到按键。全局快捷键在这里补上，避免把翻页组合键一起吃掉。 */
+function takeAppShortcut(e: KeyboardEvent): boolean {
+  if (ui.recording) return false;
+  const cmd = dispatchShortcut(e);
+  if (!cmd || !isEnabled(cmd.id)) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  runCommand(cmd.id).catch((err) => notice.report(`执行“${cmd.title}”失败`, err));
+  return true;
+}
+
 function onBookKey(e: KeyboardEvent, doc?: Document | null) {
   if (e.key === "Escape") {
     if (zoomSrc.value) {
@@ -678,6 +692,7 @@ function onBookKey(e: KeyboardEvent, doc?: Document | null) {
     openFind();
     return;
   }
+  if (takeAppShortcut(e)) return;
   const chapterKey = (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "PageUp" || e.key === "PageDown");
   if (((e.ctrlKey || e.metaKey || e.altKey) && !chapterKey) || blocksBookKeys(e.target)) return;
   if (e.key === " ") {
@@ -778,7 +793,7 @@ function onDocClick(doc: Document) {
     const img = t.closest("img");
     if (img instanceof HTMLImageElement) void zoomImage(img);
   });
-  doc.addEventListener("keydown", (ev) => onBookKey(ev, doc));
+  doc.addEventListener("keydown", (ev) => onBookKey(ev, doc), true);
   doc.addEventListener("wheel", (ev) => onWheel(ev, doc), { passive: false });
 }
 

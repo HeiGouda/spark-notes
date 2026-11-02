@@ -7,24 +7,29 @@ mod doctype;
 mod fsops;
 mod git;
 mod history;
-mod webdav;
 mod index;
 #[cfg(any(test, target_os = "android"))]
 mod mobile;
 mod notes;
 mod secret;
-mod shelf;
 #[cfg(target_os = "android")]
 mod secret_android;
+mod shelf;
 mod times;
 mod vault;
 mod watch;
+mod webdav;
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager};
+
+#[cfg(windows)]
+use std::collections::HashMap;
+#[cfg(windows)]
+use std::sync::OnceLock;
 use vault::{NoteFile, TreeNode};
 
 /// 当前笔记库的索引连接（切换笔记库时重新打开）
@@ -73,7 +78,11 @@ async fn vault_scan(root: String) -> Result<ScanResult, String> {
 }
 
 #[tauri::command]
-fn vault_watch(app: AppHandle, state: tauri::State<'_, watch::WatchState>, root: String) -> Result<(), String> {
+fn vault_watch(
+    app: AppHandle,
+    state: tauri::State<'_, watch::WatchState>,
+    root: String,
+) -> Result<(), String> {
     watch::watch(app, &state, &root)
 }
 
@@ -83,7 +92,12 @@ async fn index_sync(app: AppHandle, root: String) -> Result<index::SyncStats, St
 }
 
 #[tauri::command]
-async fn index_search(app: AppHandle, root: String, query: String, limit: usize) -> Result<Vec<index::SearchHit>, String> {
+async fn index_search(
+    app: AppHandle,
+    root: String,
+    query: String,
+    limit: usize,
+) -> Result<Vec<index::SearchHit>, String> {
     with_index(app, root, move |c, _| index::search(c, &query, limit)).await
 }
 
@@ -93,19 +107,35 @@ async fn index_tags(app: AppHandle, root: String) -> Result<Vec<index::TagCount>
 }
 
 #[tauri::command]
-async fn index_tag_notes(app: AppHandle, root: String, tag: String) -> Result<Vec<index::NoteRef>, String> {
+async fn index_tag_notes(
+    app: AppHandle,
+    root: String,
+    tag: String,
+) -> Result<Vec<index::NoteRef>, String> {
     with_index(app, root, move |c, _| index::tag_notes(c, &tag)).await
 }
 
 #[tauri::command]
-async fn link_backlinks(app: AppHandle, root: String, path: String) -> Result<Vec<index::Backlink>, String> {
+async fn link_backlinks(
+    app: AppHandle,
+    root: String,
+    path: String,
+) -> Result<Vec<index::Backlink>, String> {
     with_index(app, root, move |c, _| index::backlinks(c, &path)).await
 }
 
 /// 改名 / 移动之后、刷新索引之前调用，返回被改写的笔记
 #[tauri::command]
-async fn link_rewrite(app: AppHandle, root: String, from: String, to: String) -> Result<Vec<String>, String> {
-    with_index(app, root, move |c, r| index::rewrite_links(c, r, &from, &to)).await
+async fn link_rewrite(
+    app: AppHandle,
+    root: String,
+    from: String,
+    to: String,
+) -> Result<Vec<String>, String> {
+    with_index(app, root, move |c, r| {
+        index::rewrite_links(c, r, &from, &to)
+    })
+    .await
 }
 
 /// 打开笔记库时调用：只把这个笔记库目录加入 asset 协议白名单，用于显示笔记里的相对路径图片
@@ -199,7 +229,13 @@ fn resolve_webdav_password(root: &Path, password: &str) -> Result<String, String
 }
 
 #[tauri::command]
-async fn webdav_test(root: String, url: String, remote_dir: String, username: String, password: String) -> Result<webdav::RemoteInfo, String> {
+async fn webdav_test(
+    root: String,
+    url: String,
+    remote_dir: String,
+    username: String,
+    password: String,
+) -> Result<webdav::RemoteInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let password = resolve_webdav_password(Path::new(&root), &password)?;
         webdav::test_connection(&url, &remote_dir, &username, &password)
@@ -209,7 +245,12 @@ async fn webdav_test(root: String, url: String, remote_dir: String, username: St
 }
 
 #[tauri::command]
-async fn webdav_preview(root: String, url: String, remote_dir: String, username: String) -> Result<webdav::Preview, String> {
+async fn webdav_preview(
+    root: String,
+    url: String,
+    remote_dir: String,
+    username: String,
+) -> Result<webdav::Preview, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let root_path = Path::new(&root);
         let password = resolve_webdav_password(root_path, "")?;
@@ -233,7 +274,16 @@ async fn webdav_run(
     tauri::async_runtime::spawn_blocking(move || {
         let root_path = Path::new(&root);
         let password = resolve_webdav_password(root_path, "")?;
-        webdav::run_vault(root_path, &url, &remote_dir, &username, &password, direction, &accept, force)
+        webdav::run_vault(
+            root_path,
+            &url,
+            &remote_dir,
+            &username,
+            &password,
+            direction,
+            &accept,
+            force,
+        )
     })
     .await
     .map_err(|e| format!("后台任务失败：{e}"))?
@@ -251,22 +301,29 @@ fn webdav_has_password(root: String) -> Result<bool, String> {
 
 #[tauri::command]
 async fn vault_export_zip(root: String, dest: String) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || archive::export_zip(Path::new(&root), Path::new(&dest)))
-        .await
-        .map_err(|e| format!("后台任务失败：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        archive::export_zip(Path::new(&root), Path::new(&dest))
+    })
+    .await
+    .map_err(|e| format!("后台任务失败：{e}"))?
 }
 
 #[tauri::command]
 async fn vault_import_zip(zip_path: String, dest: String) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || archive::import_zip(Path::new(&zip_path), Path::new(&dest)))
-        .await
-        .map_err(|e| format!("后台任务失败：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        archive::import_zip(Path::new(&zip_path), Path::new(&dest))
+    })
+    .await
+    .map_err(|e| format!("后台任务失败：{e}"))?
 }
 
 #[tauri::command]
 fn vault_create(parent: String, name: String) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) || name.starts_with('.') {
+    if name.is_empty()
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.starts_with('.')
+    {
         return Err("笔记库名称无效".into());
     }
     let path = Path::new(&parent).join(name);
@@ -278,7 +335,12 @@ fn vault_create(parent: String, name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn note_create(root: String, dir: String, name: Option<String>, kind: Option<String>) -> Result<String, String> {
+fn note_create(
+    root: String,
+    dir: String,
+    name: Option<String>,
+    kind: Option<String>,
+) -> Result<String, String> {
     let kind = doctype::DocKind::parse(kind.as_deref().unwrap_or("note"))?;
     fsops::create_doc(Path::new(&root), &dir, name.as_deref(), kind)
 }
@@ -294,8 +356,18 @@ fn book_create(root: String, dir: String, name: Option<String>) -> Result<String
 }
 
 #[tauri::command]
-fn sheet_create(root: String, book: String, kind: String, name: Option<String>) -> Result<String, String> {
-    book::create_sheet(Path::new(&root), &book, doctype::DocKind::parse(&kind)?, name.as_deref())
+fn sheet_create(
+    root: String,
+    book: String,
+    kind: String,
+    name: Option<String>,
+) -> Result<String, String> {
+    book::create_sheet(
+        Path::new(&root),
+        &book,
+        doctype::DocKind::parse(&kind)?,
+        name.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -356,7 +428,8 @@ fn entry_open_external(root: String, path: String) -> Result<(), String> {
     if !full.is_file() {
         return Err(format!("文件不存在：{path}"));
     }
-    tauri_plugin_opener::open_path(&full, None::<&str>).map_err(|e| format!("用默认程序打开失败：{e}"))
+    tauri_plugin_opener::open_path(&full, None::<&str>)
+        .map_err(|e| format!("用默认程序打开失败：{e}"))
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -390,7 +463,12 @@ fn attachment_save(request: Request<'_>) -> Result<String, String> {
             .ok_or_else(|| format!("缺少参数 {key}"))?;
         percent_decode(raw)
     };
-    fsops::save_attachment(Path::new(&header("x-root")?), &header("x-note")?, &header("x-name")?, bytes)
+    fsops::save_attachment(
+        Path::new(&header("x-root")?),
+        &header("x-note")?,
+        &header("x-name")?,
+        bytes,
+    )
 }
 
 #[tauri::command]
@@ -479,10 +557,17 @@ async fn git_set_remote(root: String, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn git_connect(root: String, url: String, username: String, password: String) -> Result<git::ConnectResult, String> {
-    tauri::async_runtime::spawn_blocking(move || git::connect(Path::new(&root), &url, &username, &password))
-        .await
-        .map_err(|e| format!("后台任务失败：{e}"))?
+async fn git_connect(
+    root: String,
+    url: String,
+    username: String,
+    password: String,
+) -> Result<git::ConnectResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git::connect(Path::new(&root), &url, &username, &password)
+    })
+    .await
+    .map_err(|e| format!("后台任务失败：{e}"))?
 }
 
 #[tauri::command]
@@ -540,7 +625,9 @@ async fn ai_chat(
     let extra = extra.unwrap_or(serde_json::Value::Null);
     let result = tauri::async_runtime::spawn_blocking(move || {
         ai::chat_stream(&base_url, &model, &messages, &extra, &flag, |text| {
-            on_event.send(ai::AiEvent::Delta { text }).map_err(|e| format!("界面已关闭：{e}"))
+            on_event
+                .send(ai::AiEvent::Delta { text })
+                .map_err(|e| format!("界面已关闭：{e}"))
         })
     })
     .await
@@ -555,7 +642,10 @@ fn ai_cancel(state: tauri::State<'_, ai::AiState>, id: String) {
 }
 
 #[tauri::command]
-async fn ai_list_models(base_url: String, key: Option<String>) -> Result<Vec<ai::ProviderModel>, String> {
+async fn ai_list_models(
+    base_url: String,
+    key: Option<String>,
+) -> Result<Vec<ai::ProviderModel>, String> {
     tauri::async_runtime::spawn_blocking(move || ai::list_models(&base_url, key.as_deref()))
         .await
         .map_err(|e| format!("后台任务失败：{e}"))?
@@ -563,7 +653,11 @@ async fn ai_list_models(base_url: String, key: Option<String>) -> Result<Vec<ai:
 
 /// AI 对话存放在应用数据目录的 ai-chats/，不进入笔记库
 fn chats_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| format!("找不到应用数据目录：{e}"))?.join("ai-chats"))
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("找不到应用数据目录：{e}"))?
+        .join("ai-chats"))
 }
 
 #[tauri::command]
@@ -598,10 +692,19 @@ fn chat_save_image(app: AppHandle, request: Request<'_>) -> Result<String, Strin
         return Err("图片数据格式错误".into());
     };
     let header = |key: &str| -> Result<String, String> {
-        let raw = request.headers().get(key).and_then(|v| v.to_str().ok()).ok_or_else(|| format!("缺少参数 {key}"))?;
+        let raw = request
+            .headers()
+            .get(key)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| format!("缺少参数 {key}"))?;
         percent_decode(raw)
     };
-    chat::save_image(&chats_dir(&app)?, &header("x-chat")?, &header("x-name")?, bytes)
+    chat::save_image(
+        &chats_dir(&app)?,
+        &header("x-chat")?,
+        &header("x-name")?,
+        bytes,
+    )
 }
 
 #[tauri::command]
@@ -631,7 +734,11 @@ fn binary_file_write(request: Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("文件数据格式错误".into());
     };
-    let raw = request.headers().get("x-path").and_then(|v| v.to_str().ok()).ok_or("缺少参数 x-path")?;
+    let raw = request
+        .headers()
+        .get("x-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("缺少参数 x-path")?;
     vault::atomic_write_bytes(Path::new(&percent_decode(raw)?), bytes)
 }
 
@@ -685,6 +792,105 @@ fn mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 #[cfg(target_os = "macos")]
 const MENU_QUIT: &str = "app.quit";
 
+/// WebView2 默认把一批浏览器快捷键吃掉，页面收不到。
+/// 查找、打印、刷新、开发者工具、缩放都属于这一批，和新建、保存、关闭标签、替换、表格、插入图片、标题级别撞在一起。
+/// 这个开关要等下一次顶层导航才生效。不能取消第一次打开，否则安装包里的自定义协议页面起不来，窗口会一直藏着。
+/// 页面先正常显示，加载完成后再刷新一次。
+#[cfg(windows)]
+fn browser_shortcut_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("browser-shortcuts")
+        .on_navigation(|webview, url| {
+            if url.scheme() == "about" {
+                return true;
+            }
+            let label = webview.label().to_string();
+            let mut states = shortcut_states()
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            let state = states.get(&label).copied().unwrap_or(SHORTCUT_NEW);
+            if state != SHORTCUT_NEW {
+                return true;
+            }
+            let turned_off = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = std::sync::Arc::clone(&turned_off);
+            let scheduled =
+                webview.with_webview(move |platform| {
+                    match disable_browser_accelerators(&platform) {
+                        Ok(()) => flag.store(true, std::sync::atomic::Ordering::Relaxed),
+                        Err(err) => eprintln!("无法把浏览器快捷键交给应用：{err}"),
+                    }
+                });
+            // 设不上就放弃刷新，先保证窗口能出来
+            let next =
+                if scheduled.is_err() || !turned_off.load(std::sync::atomic::Ordering::Relaxed) {
+                    SHORTCUT_DONE
+                } else {
+                    SHORTCUT_RELOAD
+                };
+            states.insert(label, next);
+            true
+        })
+        .on_page_load(|webview, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let label = webview.label().to_string();
+            let mut states = shortcut_states()
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            if states.get(&label).copied() != Some(SHORTCUT_RELOAD) {
+                return;
+            }
+            states.insert(label, SHORTCUT_DONE);
+            drop(states);
+            let retry = webview.clone();
+            if let Err(err) = std::thread::Builder::new()
+                .name("shortcut-nav".into())
+                .spawn(move || {
+                    let opener = retry.clone();
+                    if let Err(err) = retry.run_on_main_thread(move || {
+                        if let Err(err) = opener.reload() {
+                            eprintln!("刷新页面以使快捷键生效失败：{err}");
+                        }
+                    }) {
+                        eprintln!("刷新页面以使快捷键生效失败：{err}");
+                    }
+                })
+            {
+                eprintln!("刷新页面以使快捷键生效失败：{err}");
+            }
+        })
+        .build()
+}
+
+#[cfg(windows)]
+const SHORTCUT_NEW: u8 = 0;
+#[cfg(windows)]
+const SHORTCUT_RELOAD: u8 = 1;
+#[cfg(windows)]
+const SHORTCUT_DONE: u8 = 2;
+
+#[cfg(windows)]
+fn shortcut_states() -> &'static Mutex<HashMap<String, u8>> {
+    static STATES: OnceLock<Mutex<HashMap<String, u8>>> = OnceLock::new();
+    STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(windows)]
+fn disable_browser_accelerators(
+    platform: &tauri::webview::PlatformWebview,
+) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows_core::Interface;
+    unsafe {
+        let core = platform.controller().CoreWebView2()?;
+        let settings = core.Settings()?;
+        let settings3: ICoreWebView2Settings3 = settings.cast()?;
+        settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -697,6 +903,8 @@ pub fn run() {
     // 插件在安卓上是空实现，老板键只给桌面
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    #[cfg(windows)]
+    let builder = builder.plugin(browser_shortcut_plugin::<tauri::Wry>());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(secret_android::init());
     #[cfg(target_os = "macos")]
@@ -915,7 +1123,10 @@ mod tests {
 
     #[test]
     fn percent_decode_utf8() {
-        assert_eq!(percent_decode("%E5%91%A8%E6%8A%A5%20a.png").unwrap(), "周报 a.png");
+        assert_eq!(
+            percent_decode("%E5%91%A8%E6%8A%A5%20a.png").unwrap(),
+            "周报 a.png"
+        );
         assert_eq!(percent_decode("C%3A%5Cvault").unwrap(), "C:\\vault");
         assert!(percent_decode("%ZZ").is_err());
     }

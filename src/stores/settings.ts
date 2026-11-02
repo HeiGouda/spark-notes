@@ -42,6 +42,19 @@ export const EDITOR_FONT_MIN = 10;
 export const EDITOR_FONT_MAX = 32;
 export const EDITOR_FONT_DEFAULT = 15;
 
+/** 设置里的界面缩放档位。放大 / 缩小沿这些档切换 */
+export const ZOOM_STOPS = [80, 90, 100, 110, 125, 150] as const;
+
+/** 下一档界面缩放。已经到头时保持当前值 */
+export function nextZoom(current: number, dir: 1 | -1): number {
+  const stops = ZOOM_STOPS;
+  if (dir > 0) {
+    return stops.find((n) => n > current) ?? Math.max(current, stops[stops.length - 1]);
+  }
+  for (let i = stops.length - 1; i >= 0; i--) if (stops[i] < current) return stops[i];
+  return Math.min(current, stops[0]);
+}
+
 /** 应用级设置（每台电脑各自一份，不随笔记库同步） */
 export interface AppSettings {
   theme: Theme;
@@ -421,6 +434,11 @@ export const useSettingsStore = defineStore("settings", () => {
     void save("zoom", zoom.value);
   }
 
+  function stepZoom(dir: 1 | -1) {
+    const next = nextZoom(zoom.value, dir);
+    if (next !== zoom.value) setZoom(next);
+  }
+
   function patchEditor(patch: Partial<Pick<AppSettings, "editorFontSize" | "editorLineHeight" | "editorMaxWidth" | "editorWidthMode" | "wheelFontSize" | "codeLineNumbers" | "spellcheck" | "editorFont">>) {
     if (patch.editorFontSize !== undefined) editorFontSize.value = clampNum(patch.editorFontSize, EDITOR_FONT_MIN, EDITOR_FONT_MAX, EDITOR_FONT_DEFAULT);
     if (patch.editorLineHeight !== undefined) editorLineHeight.value = clampNum(patch.editorLineHeight, 1.4, 2.2, 1.78);
@@ -489,7 +507,7 @@ export const useSettingsStore = defineStore("settings", () => {
     setShortcut, resetShortcut, resetAllShortcuts, replaceShortcuts,
     toggleToolbarButton, resetToolbarButtons, pushRecentCommand,
     hydrate, vaultUi, patchVaultUi, flushVaultUi, pauseVaultUi, diagramView, patchDiagramView, setTheme, toggleDarkTheme, setLastVault, toggleSidebar, toggleToolbar, toggleStatusbar, setHideTransparency,
-    setOpenLastVault, setRestoreTabs, setZoom, patchEditor, rememberVault, forgetVault, setTidyRule, upsertAiModel, removeAiModel, setAiDefaultModel, findModel, contextOf,
+    setOpenLastVault, setRestoreTabs, setZoom, stepZoom, patchEditor, rememberVault, forgetVault, setTidyRule, upsertAiModel, removeAiModel, setAiDefaultModel, findModel, contextOf,
   };
 });
 
