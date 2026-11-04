@@ -12,6 +12,35 @@ function dom(html: string) {
   return el;
 }
 
+describe("粗体", () => {
+  it("汉字紧挨标点的 **「…」** 渲染成 strong，代码块里不渲染", () => {
+    const el = dom(render("前提是**「技术必须打在靶心上」**。\n\n```\n前提是**「不要渲染」**\n```\n").html);
+    expect([...el.querySelectorAll("strong")].map((n) => n.textContent)).toEqual(["「技术必须打在靶心上」"]);
+    expect(el.querySelector("code")?.textContent).toContain("**「不要渲染」**");
+  });
+
+  it("标点后的 ** 后面是汉字时各自闭合", () => {
+    const src = "进行**价值交换（Value Exchange）**的媒介；就是在**高度不确定的市场环境与有限的研发资源之间**，验证**「做什么（What）以及为什么做（Why）」**。\n";
+    const el = dom(render(src).html);
+    expect([...el.querySelectorAll("strong")].map((n) => n.textContent)).toEqual([
+      "价值交换（Value Exchange）",
+      "高度不确定的市场环境与有限的研发资源之间",
+      "「做什么（What）以及为什么做（Why）」",
+    ]);
+  });
+});
+
+describe("换行标签", () => {
+  it("表格里的 br 变成换行，代码里保持原文", () => {
+    const el = dom(render("| 阶段 |\n| --- |\n| 会前 24 小时<br/>对齐骨干 |\n\n行内 `<br/>`\n\n```\n<br/>\n```\n").html);
+    const cell = el.querySelector("td");
+    expect(cell?.querySelector("br")).not.toBeNull();
+    expect(cell?.textContent).not.toContain("<br");
+    expect(cell?.textContent).toContain("会前 24 小时");
+    expect(el.textContent).toContain("<br/>");
+  });
+});
+
 describe("双向链接", () => {
   it("能找到的链接带上目标路径，显示别名或名称和标题", () => {
     const el = dom(render("看 [[同步设计]]、[[原子习惯|这本书]] 和 [[随手记#周末]]").html);

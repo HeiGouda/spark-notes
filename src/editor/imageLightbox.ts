@@ -1,4 +1,6 @@
-/** 图片灯箱：用 transform 缩放和平移，滚轮更新不经过组件状态。 */
+/** 图片灯箱：用 transform 缩放和平移，滚轮更新不经过组件状态。矢量图按显示尺寸重画，放大后字仍然清楚。 */
+
+import { cloneSvg, svgPixelSize } from "../lib/svgPreview";
 
 export interface ZoomView {
   x: number;
@@ -75,7 +77,9 @@ function clampAxis(pos: number, view: number, content: number): number {
 
 interface Session {
   overlay: HTMLDivElement;
-  img: HTMLImageElement;
+  visual: HTMLElement | SVGElement;
+  naturalW: number;
+  naturalH: number;
   view: ZoomView;
   homeX: number;
   homeY: number;
@@ -114,23 +118,49 @@ export function closeImageLightbox(): void {
 /** 打开大图。再点一下（没有拖动）或按 Esc 关闭，回到原来的阅读界面 */
 export function openImageLightbox(src: string, alt = ""): void {
   if (!src) return;
-  closeImageLightbox();
-  const overlay = document.createElement("div");
-  overlay.className = "img-lightbox";
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-modal", "true");
-  overlay.setAttribute("aria-label", "图片预览");
   const img = document.createElement("img");
   img.alt = alt || "图片";
   img.draggable = false;
   img.decoding = "async";
   img.loading = "eager";
   img.setAttribute("fetchpriority", "high");
-  overlay.append(img);
+  const s = openVisual(img, "图片预览");
+  const fit = () => {
+    if (session !== s) return;
+    s.naturalW = img.naturalWidth || 1;
+    s.naturalH = img.naturalHeight || 1;
+    place(s, true);
+  };
+  img.addEventListener("load", fit, { once: true });
+  img.src = src;
+  if (img.complete) fit();
+}
+
+/** 放大正文里的 Mermaid 图。滚轮和拖动与图片相同，按原图比例缩放，不改图内部布局。 */
+export function openSvgLightbox(svg: SVGElement): void {
+  const visual = cloneSvg(svg);
+  const size = svgPixelSize(svg);
+  visual.style.background = "var(--paper, #fff)";
+  const s = openVisual(visual, "图表预览");
+  s.naturalW = size.w;
+  s.naturalH = size.h;
+  place(s, true);
+}
+
+function openVisual(visual: HTMLElement | SVGElement, label: string): Session {
+  closeImageLightbox();
+  const overlay = document.createElement("div");
+  overlay.className = "img-lightbox";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", label);
+  overlay.append(visual);
 
   const s: Session = {
     overlay,
-    img,
+    visual,
+    naturalW: 1,
+    naturalH: 1,
     view: { x: 0, y: 0, k: 1 },
     homeX: 0,
     homeY: 0,
@@ -192,13 +222,7 @@ export function openImageLightbox(src: string, alt = ""): void {
   overlay.addEventListener("pointercancel", s.onPointerUp);
   window.addEventListener("keydown", s.onKey, true);
   document.body.append(overlay);
-  const fit = () => {
-    if (session !== s) return;
-    place(s, true);
-  };
-  img.addEventListener("load", fit, { once: true });
-  img.src = src;
-  if (img.complete) fit();
+  return s;
 }
 
 function limits(s: Session): ZoomLimits {
@@ -206,16 +230,16 @@ function limits(s: Session): ZoomLimits {
   return { min: fit, max: fit * LIGHTBOX_MAX_K, homeX: s.homeX, homeY: s.homeY };
 }
 
-/** 元素用原始像素，适应窗口只体现在 scale 上。之后缩放只改 transform */
+/** 元素用原始像素，适应窗口只体现在缩放上。位图之后只改 transform */
 function place(s: Session, reset: boolean): void {
   const vw = s.overlay.clientWidth || window.innerWidth || 800;
   const vh = s.overlay.clientHeight || window.innerHeight || 600;
-  const box = fittedView(vw, vh, s.img.naturalWidth || 1, s.img.naturalHeight || 1);
+  const box = fittedView(vw, vh, s.naturalW || 1, s.naturalH || 1);
   s.contentW = box.width;
   s.contentH = box.height;
   s.fit = box.k;
-  s.img.style.width = `${box.width}px`;
-  s.img.style.height = `${box.height}px`;
+  s.visual.style.width = `${box.width}px`;
+  s.visual.style.height = `${box.height}px`;
   s.homeX = box.x;
   s.homeY = box.y;
   if (reset) s.view = { k: box.k, x: box.x, y: box.y };
@@ -231,6 +255,6 @@ function schedule(s: Session): void {
 }
 
 function paint(s: Session): void {
-  s.img.style.transform = `translate(${s.view.x}px, ${s.view.y}px) scale(${s.view.k})`;
+  s.visual.style.transform = `translate(${s.view.x}px, ${s.view.y}px) scale(${s.view.k})`;
   s.overlay.classList.toggle("is-zoomed", s.view.k > s.fit * 1.02);
 }

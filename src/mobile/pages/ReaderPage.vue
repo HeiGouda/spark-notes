@@ -9,6 +9,8 @@ import SheetStrip from "../SheetStrip.vue";
 import { bookName, bookOf } from "../../lib/book";
 import ImageViewer from "../reader/ImageViewer.vue";
 import AiSheet from "../chat/AiSheet.vue";
+import { mountMermaid } from "../../lib/mermaid";
+import { svgDataUrl } from "../../lib/svgPreview";
 import { renderNote, type Rendered } from "../reader/render";
 import { folderLabel, timeLabel } from "../browse";
 import { useMobile } from "../store";
@@ -17,6 +19,7 @@ import { back, close, currentOverlay, open, openDoc, toast } from "../nav";
 const props = defineProps<{ path: string; heading?: string }>();
 const store = useMobile();
 const doc = ref<Rendered | null>(null);
+const bodyEl = ref<HTMLElement | null>(null);
 const error = ref("");
 const backlinks = ref<Backlink[]>([]);
 // 表格簿里的表，顶部标题是簿名
@@ -59,10 +62,9 @@ onMounted(async () => {
     error.value = e instanceof Error ? e.message : String(e);
     return;
   }
-  if (props.heading) {
-    await nextTick();
-    scrollToHeading(props.heading);
-  }
+  await nextTick();
+  if (bodyEl.value) await mountMermaid(bodyEl.value);
+  if (props.heading) scrollToHeading(props.heading);
   backlinks.value = await api.backlinks(root, props.path).catch(() => []);
 });
 
@@ -71,6 +73,11 @@ function onClick(e: MouseEvent) {
   const img = target.closest("img");
   if (img) {
     open({ t: "image", src: img.src, alt: img.alt });
+    return;
+  }
+  const diagram = target.closest(".mermaid-block svg");
+  if (diagram instanceof SVGSVGElement) {
+    open({ t: "image", src: svgDataUrl(diagram), alt: "图表" });
     return;
   }
   const a = target.closest("a");
@@ -114,7 +121,7 @@ function jump(id: string) {
           <span>{{ folderLabel(path) }}<template v-if="modified"> · {{ timeLabel(modified) }}</template></span>
           <span v-for="t in doc.tags" :key="t" class="tag">#{{ t }}</span>
         </div>
-        <div class="read-body" @click="onClick" v-html="doc.html"></div>
+        <div ref="bodyEl" class="read-body" @click="onClick" v-html="doc.html"></div>
         <section class="backlinks">
           <h3>反向链接（{{ backlinks.length }}）</h3>
           <button v-for="b in backlinks" :key="b.path" @click="openDoc(b.path)">

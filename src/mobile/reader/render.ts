@@ -1,6 +1,10 @@
 import MarkdownIt, { type RendererRule, type StateCore, type StateInline, type Token } from "markdown-it";
 import { refractor } from "refractor";
 import { dirOf } from "../../lib/api";
+import { enableCjkStrong } from "../../lib/cjkStrong";
+import { enableLiteralBr } from "../../lib/br";
+import { enableFormula } from "../../lib/formula";
+import { isMermaidLang, mermaidBlockHtml } from "../../lib/mermaid";
 import { parseMeta, splitFrontMatter } from "../../lib/frontmatter";
 import { resolveLink } from "../../lib/links";
 import { inlineTags } from "../../lib/tags";
@@ -191,7 +195,7 @@ function splitTags(state: StateCore, text: Token): Token[] {
 function plainText(children: Token[]): string {
   return children
     .map((t) => {
-      if (t.type === "text" || t.type === "code_inline") return t.content;
+      if (t.type === "text" || t.type === "code_inline" || t.type === "math_inline" || t.type === "math_display") return t.content;
       if (t.type === "tag") return `#${t.content}`;
       if (t.type === "softbreak" || t.type === "hardbreak") return " ";
       if (t.type === "wikilink") {
@@ -254,6 +258,18 @@ const md = new MarkdownIt({
 
 md.inline.ruler.before("link", "wikilink", wikiRule);
 md.core.ruler.after("text_join", "spark_decorate", decorate);
+// 注册在 spark_decorate 之后，规则会插到它前面：先补回粗体，再拆 #标签
+enableCjkStrong(md);
+enableLiteralBr(md);
+// `$` 要早于强调，否则公式里的 `_` 会被当成斜体
+enableFormula(md);
+const renderFence = md.renderer.rules.fence;
+md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  const info = (tokens[idx].info ?? "").trim();
+  const lang = info.split(/\s+/)[0] ?? "";
+  if (isMermaidLang(lang)) return mermaidBlockHtml(tokens[idx].content);
+  return renderFence?.(tokens, idx, options, env, self) ?? "";
+};
 md.renderer.rules.wikilink = renderWiki;
 md.renderer.rules.tag = (tokens, idx) => `<span class="tag">#${esc(tokens[idx].content)}</span>`;
 md.renderer.rules.task = (tokens, idx) =>

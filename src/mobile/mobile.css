@@ -316,6 +316,11 @@ mark { background: var(--hl); color: inherit; font-weight: 600; border-radius: 2
 .read-body a.wl { font-weight: 600; border-bottom-style: dashed; }
 .read-body a.miss { color: var(--muted); font-weight: 400; border-bottom-color: var(--line-strong); }
 .read-body :not(pre) > code { font-family: var(--f-code); font-size: .86em; color: var(--md-code); background: color-mix(in srgb, var(--md-code) var(--md-mix), transparent); padding: 1px 5px; border-radius: 4px; }
+.read-body .math-inline, .read-body .math-display, .read-body .math-block { white-space: normal; }
+.read-body .math-display, .read-body .math-block { display: block; margin: 0.6em 0; overflow-x: auto; }
+.read-body .mermaid-block { margin: 0 0 1em; overflow-x: auto; }
+.read-body .mermaid-block svg { max-width: 100%; height: auto; cursor: zoom-in; }
+.read-body .math-error, .read-body .mermaid-error { color: var(--danger); font-size: 13px; white-space: pre-wrap; }
 .read-body pre { position: relative; margin: 0 0 1em; padding: 10px 12px; border-radius: var(--r-code); background: var(--code-bg); border: 1px solid var(--code-line); overflow-x: auto; font: 13px/1.6 var(--f-code); user-select: text; }
 .read-body pre .md-lang { position: absolute; right: 8px; top: 4px; font-size: 10px; color: var(--muted); }
 .read-body blockquote { margin: 0 0 1em; padding: 6px 12px 6px 14px; border-left: 3px solid var(--md-quote); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--md-quote) var(--md-mix-block), transparent); color: var(--ink-2); }

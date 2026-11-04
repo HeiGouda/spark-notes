@@ -65,7 +65,7 @@
 .img-lightbox { position: fixed; inset: 0; z-index: 85; overflow: hidden; background: rgba(10, 12, 18, .82); cursor: zoom-out; touch-action: none }
 .img-lightbox.is-zoomed { cursor: grab }
 .img-lightbox.is-panning { cursor: grabbing }
-.img-lightbox img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; pointer-events: none; will-change: transform }
+.img-lightbox img, .img-lightbox svg { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; pointer-events: none; will-change: transform }
 .pm ul, .pm ol { margin: 0 0 14px; padding-left: 24px }
 .pm ul { list-style: disc }
 .pm ol { list-style: decimal }
@@ -105,6 +105,17 @@
 .lang-list { overflow: auto }
 .lang-list .menu-item { height: 24px; font: 12px var(--f-code) }
 .lang-list .menu-item.is-current { color: var(--accent) }
+
+/* 公式。父级 pre-wrap 会把 KaTeX 的盒子撑乱，这里改回正常换行 */
+.pm .math-inline, .pm .math-display, .pm .math-block { white-space: normal; }
+.pm .math-display, .pm .math-block { display: block; margin: 0.5em 0 0.8em; overflow-x: auto; }
+.pm .math-source { display: block; box-sizing: border-box; width: 100%; min-height: 4.5em; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--code-bg); color: var(--ink); font: 13px/1.5 var(--f-code); }
+.pm .math-error, .pm .mermaid-error { color: var(--danger); font: 13px/1.5 var(--f-ui); white-space: pre-wrap; }
+
+/* Mermaid 代码块：源码留在文档里，画面上只显示图 */
+.codeblock.is-mermaid { background: var(--paper); }
+.codeblock.is-mermaid .cb-diagram { padding: 4px 12px 14px; overflow-x: auto; }
+.codeblock.is-mermaid .cb-diagram svg { max-width: 100%; height: auto; cursor: zoom-in; }
 
 /* Prism 语法高亮，颜色随主题令牌切换 */
 .token.keyword, .token.boolean, .token.important, .token.atrule, .token.tag { color: var(--tk-k) }

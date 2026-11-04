@@ -1,5 +1,6 @@
 import MarkdownIt from "markdown-it";
 import { refractor } from "refractor";
+import { enableLiteralBr } from "./br";
 
 /** AI 回复的 Markdown 显示（需求文档 5.17）：不渲染 HTML，代码块用 refractor 高亮 */
 
@@ -46,6 +47,8 @@ const md: MarkdownIt = new MarkdownIt({
     return `<pre class="md-code">${label}<code>${body}</code></pre>`;
   },
 });
+
+enableLiteralBr(md);
 
 const renderImage = md.renderer.rules.image!;
 md.renderer.rules.image = (tokens, idx, options, env: MdEnv, self) => {

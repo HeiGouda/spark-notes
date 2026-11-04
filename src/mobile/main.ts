@@ -1,6 +1,7 @@
 import "./polyfills";
 import { createApp } from "vue";
 import { createPinia } from "pinia";
+import "katex/dist/katex.min.css";
 import "../styles/tokens.css";
 import "../styles/diagram.css";
 import "./mobile.css";

@@ -13,6 +13,7 @@ import { keydownHandler } from "@milkdown/kit/prose/keymap";
 import { exitCode } from "@milkdown/kit/prose/commands";
 import { prism } from "@milkdown/plugin-prism";
 import { codeBlockView } from "./codeBlockView";
+import { htmlBrView } from "./htmlBr";
 import { handleDrop, handlePaste, imageView, type AttachmentHost } from "./attachments";
 import { editorLinkClick } from "./link";
 import { tableBarPlugin } from "./tableBar";
@@ -20,6 +21,8 @@ import { headingsOf, type Heading } from "./navigate";
 import { suggestHandlesKey, wikiClick, wikiPlugins, wikiStringifyHandlers, type WikiHost } from "./wikilink";
 import { highlightPlugins, highlightStringifyHandlers } from "./highlight";
 import { annoMarkerPlugins } from "./annoMarker";
+import { cjkStrongPlugins } from "./cjkStrong";
+import { formulaPlugins, formulaStringifyHandlers } from "./formula";
 import { floatBarPlugin, slashHandlesKey, slashPlugin, type FormatHost } from "./popups";
 import { findPlugin } from "./find";
 import { aiBlockPlugin } from "./aiBlock";
@@ -212,7 +215,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
         ...prev,
         bullet: "-" as const,
         rule: "-" as const,
-        handlers: { ...prev.handlers, ...wikiStringifyHandlers, ...highlightStringifyHandlers } as typeof prev.handlers,
+        handlers: { ...prev.handlers, ...wikiStringifyHandlers, ...highlightStringifyHandlers, ...formulaStringifyHandlers } as typeof prev.handlers,
       }));
       const openWiki = wikiClick(opts.wiki);
       ctx.update(editorViewOptionsCtx, (prev) => ({
@@ -247,6 +250,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     .use(highlightPlugins)
     .use(annoMarkerPlugins)
     .use(gfm)
+    .use(formulaPlugins)
+    .use(cjkStrongPlugins)
     .use(tableBarPlugin())
     .use(history)
     .use(listener)
@@ -254,6 +259,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     .use(trailing)
     .use(prism)
     .use(codeBlockView)
+    .use(htmlBrView)
     .use(cursorPlugin)
     .use(findPlugin)
     .use(aiBlockPlugin);

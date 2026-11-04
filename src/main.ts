@@ -2,6 +2,7 @@ import { createApp, nextTick, watch } from "vue";
 import { createPinia } from "pinia";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import "katex/dist/katex.min.css";
 import "@milkdown/kit/prose/view/style/prosemirror.css";
 import "@milkdown/kit/prose/tables/style/tables.css";
 import "./styles/tokens.css";
