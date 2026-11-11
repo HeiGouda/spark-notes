@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { coverColor } from "../mobile/reader/cover";
 import { progressLabel } from "../mobile/shelf";
-import { altName, bookExt, bookKeyAction, booksDirError, cfiSection, chapterPlace, chapterSpan, cloudBlockReason, cloudCoverFace, cloudDeleteNotice, flowOf, isStaleDeleteNotice, hitOccurrence, matchOffset, normalizeDeskLeading, normalizeDeskMargin, pdfGrabAction, pdfGrabEligible, nextTocOpen, tocOpenAfterPointer, pdfGrabNudge, pdfSideButtons, PROGRESS_SAVE_MS, statusShowsTurnButtons, progressHandoff, progressWriteMs, quietUploadFailure, readerZoomed, readingColumn, restoreShelf, shelfCoverStyle, shelfIconAction, sortDeskBooks, splitImportNames, textSelected, tocItemPercent, unsupportedMessage } from "./deskShelf";
+import { altName, bookExt, bookKeyAction, booksDirError, cfiSection, chapterPlace, chapterSpan, cloudBlockReason, cloudCoverFace, cloudDeleteNotice, flowOf, isStaleDeleteNotice, hitOccurrence, matchOffset, normalizeDeskLeading, normalizeDeskMargin, migrateDeskLeading, migrateDeskMargin, pdfGrabAction, pdfGrabEligible, nextTocOpen, tocOpenAfterPointer, pdfGrabNudge, pdfSideButtons, PROGRESS_SAVE_MS, statusShowsTurnButtons, progressHandoff, progressWriteMs, quietUploadFailure, readerZoomed, readingColumn, restoreShelf, shelfCoverStyle, shelfIconAction, sortDeskBooks, splitImportNames, textSelected, tocItemPercent, unsupportedMessage } from "./deskShelf";
 import { preOpenFixed } from "../reader/probeBook";
 
 const book = (id: string, addedMs: number) => ({ id, name: `${id}.epub`, addedMs });
@@ -50,37 +50,48 @@ describe("电脑阅读进度和格式", () => {
     expect(altName("三体 (2).epub", 3)).toBe("三体 (2) (3).epub");
   });
 
-  it("页边距三档按一行字数乘字号，窗口放不下就收窄，旧数字落到最近的一档", () => {
-    expect(readingColumn("标准")).toEqual({ maxInline: "704px", vertMargin: "72px" });
-    expect(readingColumn("窄")).toEqual({ maxInline: "896px", vertMargin: "44px" });
-    expect(readingColumn("宽")).toEqual({ maxInline: "512px", vertMargin: "108px" });
-    expect(readingColumn("窄", 21)).toEqual({ maxInline: "1176px", vertMargin: "44px" });
-    expect(readingColumn("标准", 21, 2000)).toEqual({ maxInline: "924px", vertMargin: "72px" });
-    expect(readingColumn("宽", 21, 500)).toEqual({ maxInline: "292px", vertMargin: "108px" });
-    expect(normalizeDeskMargin("标准")).toBe("标准");
-    expect(normalizeDeskMargin("窄")).toBe("窄");
-    expect(normalizeDeskMargin("宽")).toBe("宽");
-    expect(normalizeDeskMargin(9)).toBe("标准");
-    expect(normalizeDeskMargin(2)).toBe("窄");
-    expect(normalizeDeskMargin(18)).toBe("宽");
-    expect(normalizeDeskMargin(12)).toBe("标准");
-    expect(normalizeDeskMargin("12")).toBe("标准");
-    expect(normalizeDeskMargin(null)).toBe("标准");
-    expect(normalizeDeskMargin("nope")).toBe("标准");
-    expect(normalizeDeskLeading("紧凑")).toBe("紧凑");
-    expect(normalizeDeskLeading("标准")).toBe("标准");
-    expect(normalizeDeskLeading("宽松")).toBe("宽松");
-    expect(normalizeDeskLeading(1.35)).toBe("紧凑");
-    expect(normalizeDeskLeading("1.35")).toBe("紧凑");
-    expect(normalizeDeskLeading(1.9)).toBe("标准");
-    expect(normalizeDeskLeading(2.7)).toBe("宽松");
-    expect(normalizeDeskLeading("2.7")).toBe("宽松");
-    expect(normalizeDeskLeading(1.45)).toBe("紧凑");
-    expect(normalizeDeskLeading(1.8)).toBe("标准");
-    expect(normalizeDeskLeading(2.4)).toBe("宽松");
-    expect(normalizeDeskLeading(2)).toBe("标准");
-    expect(normalizeDeskLeading("abc")).toBe("标准");
-    expect(normalizeDeskLeading(null)).toBe("标准");
+  it("页边距按左右留白像素排，加号让留白变宽；旧档位仍落到原来的版心", () => {
+    expect(readingColumn(64)).toEqual({ maxInline: "704px", vertMargin: "72px" });
+    expect(readingColumn(8)).toEqual({ maxInline: "896px", vertMargin: "44px" });
+    expect(readingColumn(104)).toEqual({ maxInline: "512px", vertMargin: "108px" });
+    expect(readingColumn(8, 21)).toEqual({ maxInline: "1176px", vertMargin: "44px" });
+    expect(readingColumn(64, 21, 2000)).toEqual({ maxInline: "924px", vertMargin: "72px" });
+    expect(readingColumn(104, 21, 500)).toEqual({ maxInline: "292px", vertMargin: "108px" });
+    expect(readingColumn(36)).toEqual({ maxInline: "800px", vertMargin: "58px" });
+    expect(Number.parseInt(readingColumn(68).maxInline, 10)).toBeLessThan(Number.parseInt(readingColumn(64).maxInline, 10));
+    expect(normalizeDeskMargin("标准")).toBe(64);
+    expect(normalizeDeskMargin("窄")).toBe(8);
+    expect(normalizeDeskMargin("宽")).toBe(104);
+    expect(normalizeDeskMargin(50)).toBe(52);
+    expect(normalizeDeskMargin(null)).toBe(64);
+    expect(migrateDeskMargin(9)).toBe(64);
+    expect(migrateDeskMargin(2)).toBe(8);
+    expect(migrateDeskMargin(18)).toBe(104);
+    expect(migrateDeskMargin(12)).toBe(64);
+    expect(migrateDeskMargin("12")).toBe(64);
+    expect(migrateDeskMargin("nope")).toBe(64);
+    expect(migrateDeskMargin(44)).toBe(64);
+    expect(migrateDeskMargin(56)).toBe(8);
+    expect(migrateDeskMargin(32)).toBe(104);
+    expect(migrateDeskMargin(50)).toBe(36);
+    expect(normalizeDeskLeading("紧凑")).toBe(1.45);
+    expect(normalizeDeskLeading("标准")).toBe(1.8);
+    expect(normalizeDeskLeading("宽松")).toBe(2.4);
+    expect(normalizeDeskLeading(1.35)).toBe(1.35);
+    expect(normalizeDeskLeading(1.3 + 0.05)).toBe(1.35);
+    expect(normalizeDeskLeading(1.85 + 0.05)).toBe(1.9);
+    expect(normalizeDeskLeading(2.65 + 0.05)).toBe(2.7);
+    expect(migrateDeskLeading(1.35)).toBe(1.45);
+    expect(migrateDeskLeading("1.35")).toBe(1.45);
+    expect(migrateDeskLeading(1.9)).toBe(1.8);
+    expect(migrateDeskLeading(2.7)).toBe(2.4);
+    expect(migrateDeskLeading("2.7")).toBe(2.4);
+    expect(normalizeDeskLeading(1.45)).toBe(1.45);
+    expect(normalizeDeskLeading(1.8)).toBe(1.8);
+    expect(normalizeDeskLeading(2.4)).toBe(2.4);
+    expect(normalizeDeskLeading(2)).toBe(2);
+    expect(normalizeDeskLeading("abc")).toBe(1.8);
+    expect(normalizeDeskLeading(null)).toBe(1.8);
   });
 
   it("可重排的书默认左右翻页，记过的选择仍有效，固定版式没有翻页方式", () => {

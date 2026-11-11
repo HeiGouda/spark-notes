@@ -90,6 +90,38 @@ export function deskLeadingTier(raw: unknown): keyof typeof DESK_LEADING {
   return best;
 }
 
+/** 电脑阅读行距。默认 1.8，和原来的「标准」相同。步进 0.05，才能正好落到 1.45 / 1.8 / 2.4。 */
+export const READ_LEADING_MIN = 1.2;
+export const READ_LEADING_MAX = 2.8;
+export const READ_LEADING_STEP = 0.05;
+export const READ_LEADING_DEFAULT = 1.8;
+
+const ENUM_LEADING: Record<string, number> = { 紧凑: 1.45, 标准: 1.8, 宽松: 2.4 };
+/** 更早一版把三档直接存成这三个倍数，读出来时换成当时真正用来排的数字。只在升级旧设置时用一次。 */
+const OLD_LEADING_EXACT: Record<string, number> = { "1.35": 1.45, "1.9": 1.8, "2.7": 2.4 };
+
+/** 档位名字换成排版数字；其它数字按步进夹在范围内，排版直接用它。1.35、1.9、2.7 也是合法行距。 */
+export function deskLineHeightNumber(raw: unknown): number {
+  if (typeof raw === "string" && raw in ENUM_LEADING) return ENUM_LEADING[raw];
+  if (typeof raw !== "number" && typeof raw !== "string") return READ_LEADING_DEFAULT;
+  const text = typeof raw === "number" ? String(raw) : raw.trim();
+  if (text === "") return READ_LEADING_DEFAULT;
+  const n = typeof raw === "number" ? raw : Number(text);
+  if (!Number.isFinite(n)) return READ_LEADING_DEFAULT;
+  const stepped = Math.round(n / READ_LEADING_STEP) * READ_LEADING_STEP;
+  const clamped = Math.min(READ_LEADING_MAX, Math.max(READ_LEADING_MIN, stepped));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** 升级旧设置：三个旧倍数换成当时的排版值。之后用户再加减到这三个数，就按字面保留。 */
+export function migrateDeskLeading(raw: unknown): number {
+  if (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")) {
+    const text = typeof raw === "number" ? String(raw) : raw.trim();
+    if (text in OLD_LEADING_EXACT) return OLD_LEADING_EXACT[text];
+  }
+  return deskLineHeightNumber(raw);
+}
+
 /**
  * 很多安卓手机只自带一套中文黑体，没有宋体、楷体，所以这两种字体打包在安装包里（只含 GB2312 的常用字，
  * 各约 1.6MB，见 src/mobile/fonts）。不在字表里的字落到系统字体。
@@ -128,9 +160,10 @@ function fontFaces(files: FontFiles): string {
  * 带类名或写在行内的行距仍可能更优先，电脑端排版时再把行距写进行内样式。
  * 底色写在 html 和 body 上，阅读器四周的留白取的是这个颜色。
  */
-function lineHeightOf(leading: keyof typeof LEADING | number, desk?: boolean): string {
-  if (typeof leading === "number") return DESK_LEADING[deskLeadingTier(leading)];
-  return (desk ? DESK_LEADING : LEADING)[leading];
+function lineHeightOf(leading: keyof typeof LEADING | number | string, desk?: boolean): string {
+  if (desk) return String(deskLineHeightNumber(leading));
+  if (typeof leading === "string" && leading in LEADING) return LEADING[leading as keyof typeof LEADING];
+  return LEADING["标准"];
 }
 
 const LEADING_SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "TEMPLATE", "SVG", "IMG", "VIDEO", "CANVAS", "PICTURE", "AUDIO", "IFRAME", "OBJECT", "BR", "WBR", "HR"]);
@@ -153,7 +186,7 @@ function paintLineHeight(el: Element, value: string) {
  * 只有直接写着字的元素才改，包着图片、没有字的容器保持原样。
  */
 export function applyDeskLineHeight(doc: Document, leading: string): void {
-  const value = DESK_LEADING[deskLeadingTier(leading)];
+  const value = String(deskLineHeightNumber(leading));
   if (doc.documentElement) paintLineHeight(doc.documentElement, value);
   if (doc.body) paintLineHeight(doc.body, value);
   if (!doc.body) return;

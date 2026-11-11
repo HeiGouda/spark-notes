@@ -20,6 +20,13 @@ import AiSheet from "../chat/AiSheet.vue";
 import { copyPlainText } from "../clipboard";
 import { addBackInterceptor, back, currentOverlay, open, toast, toastMessage } from "../nav";
 import { ask, asking } from "../dialog";
+import { rankSourceHits } from "../booksource/chapterOrder";
+import { startLiveSearch, type Hit } from "../booksource/search";
+import { sourceLibrary, type SwitchSourceResult } from "../booksource/shelfBook";
+import { plainText } from "../booksource/rule";
+import { useBookSources } from "../booksource/store";
+import { walkSearchChapters } from "../reader/searchWalk";
+import { bookFractionAt, holdReadingSpot, locateBookFraction, readingWeights, restoreTarget, withinSection, type HeldSpot } from "../reader/bookProgress";
 
 const PREFS = "spark-ebook";
 
@@ -36,9 +43,18 @@ const fraction = ref(0);
 const chapter = ref("");
 const chapterHref = ref("");
 const title = ref("");
-const info = ref("");
 /** 底部面板：目录 / 搜索 / 笔记 / 书签在同一个面板里 */
-const sheet = ref<"" | "panel" | "settings" | "info">("");
+const sheet = ref<"" | "panel" | "settings" | "download">("");
+/** 从书源加入书架的书才有下载；普通 txt / epub 没有 */
+const sourceLinked = ref(false);
+const sourceJob = computed(() => sourceLibrary.jobs[props.id]);
+const bookSources = useBookSources();
+const sourceHits = ref<Hit[]>([]);
+const sourceSeekDone = ref(0);
+const sourceSeekTotal = ref(0);
+const sourceSwitching = ref(false);
+let seekSerial = 0;
+let seekHandle: { cancel: () => void } | null = null;
 const tab = ref<"toc" | "notes" | "marks" | "search">("toc");
 const openedNoteId = ref<string | null>(null);
 const toc = ref<{ label: string; href: string; depth: number; percent: number | null }[]>([]);
@@ -50,8 +66,11 @@ const indexed = shallowRef<{ index: number; plain: string; fold?: string }[]>([]
 const indexing = ref(false);
 const findInput = ref<HTMLInputElement | null>(null);
 let indexGen = 0;
+/** 搜索已经扫到的下一章。关掉面板先停，再打开从这里继续，不把扫过的正文再留一份。 */
+let searchFrom = 0;
 const dragging = ref<number | null>(null);
-const backTo = ref<number | null>(null);
+/** 拖动前那一页。新的阅读进度写在 fraction 上，不写在这里 */
+const returnSpot = ref<(HeldSpot & { pdfPage: number | null }) | null>(null);
 const annos = ref<Anno[]>([]);
 const summary = ref("");
 const marks = ref<Bookmark[]>([]);
@@ -118,6 +137,8 @@ type FoliateView = HTMLElement & {
   init: (o: { lastLocation?: string; showTextStart?: boolean }) => Promise<void>;
   goTo: (target: unknown) => Promise<void>;
   goToFraction: (n: number) => Promise<void>;
+  /** 换成新目录，当前页留到新章节排好。beforeShow 在换页前清掉旧章节缓存 */
+  replaceBook: (book: unknown, index: number, beforeShow?: () => void) => Promise<void>;
   /** 按阅读顺序翻，从右往左翻页的书也一样 */
   next: () => Promise<void>;
   prev: () => Promise<void>;
@@ -141,6 +162,7 @@ type FoliateView = HTMLElement & {
 type TocItem = { label?: string; href?: unknown; subitems?: unknown };
 
 let view: FoliateView | null = null;
+let readerGone = false;
 let pending: ReadPoint | null = null;
 let saveTimer = 0;
 
@@ -906,7 +928,7 @@ type NativeBridge = {
   clear: () => void;
 };
 
-type BookSection = { id?: unknown; linear?: string; createDocument?: () => Promise<Document> };
+type BookSection = { id?: unknown; linear?: string; size?: number; createDocument?: () => Promise<Document> };
 /** 各格式的书取资源的办法不一样：EPUB 按包内路径取，AZW3 用 kindle: 地址，老 MOBI 用 recindex */
 type BookLoader = {
   loadText?: (path: string) => Promise<string | null | undefined>;
@@ -1044,13 +1066,12 @@ function rememberCfi(index: number, offset: number) {
   }
 }
 
+function readingWeightsNow(): number[] {
+  return readingWeights(bookSections());
+}
+
 function sectionWithin(index: number, bookFraction: number): number {
-  const marks = view?.getSectionFractions?.() ?? [];
-  const start = marks[index] ?? 0;
-  const end = marks[index + 1] ?? 1;
-  const span = end - start;
-  if (!(span > 0)) return 0;
-  return Math.min(1, Math.max(0, (bookFraction - start) / span));
+  return withinSection(readingWeightsNow(), index, bookFraction);
 }
 
 function syncNativeMode() {
@@ -1088,8 +1109,25 @@ function markKind(index: number, kind: "web" | "native") {
   }
 }
 
-/** 复杂章回到网页。往后翻进来落在这一章开头，往回翻进来落在末尾 */
+/** 进度条要落到的章内位置。复杂章切回网页时用它，不用章首把这次跳转盖掉 */
+let scrubAnchor: { index: number; within: number } | null = null;
+/** 正在按字符偏移回到拖动前的页。复杂章不要再被拉回章首 */
+let keepWebPlace = false;
+
+/** 复杂章回到网页。往后翻进来落在这一章开头，往回翻进来落在末尾。进度条指定了章内位置时落到那里 */
 function handoffWeb(index: number, dir = 1) {
+  if (keepWebPlace) {
+    nativeFollow = true;
+    nativeOn.value = false;
+    try {
+      nativeBridge()?.setVisible(false);
+    } catch {
+      /* 桌面没有这个接口 */
+    }
+    return;
+  }
+  const aimed = scrubAnchor?.index === index ? scrubAnchor.within : null;
+  if (aimed != null) scrubAnchor = null;
   nativeFollow = true;
   nativeOn.value = false;
   try {
@@ -1097,7 +1135,7 @@ function handoffWeb(index: number, dir = 1) {
   } catch {
     /* 桌面没有这个接口 */
   }
-  void syncFoliate(index, dir < 0 ? 1 : 0);
+  void syncFoliate(index, aimed != null ? aimed : dir < 0 ? 1 : 0);
 }
 
 function syncNativeFrame() {
@@ -1126,6 +1164,17 @@ function applyNativeFrame() {
   bridge.setVisible(true);
 }
 
+/** 只取平移。菜单滑入时镂空仍按停住后的位置，不跟这一帧的 transform */
+function cssTranslate(transform: string): { x: number; y: number } {
+  const m = /matrix(?:3d)?\(([^)]+)\)/.exec(transform);
+  if (!m) return { x: 0, y: 0 };
+  const p = m[1].split(",").map((n) => Number(n.trim()));
+  const d3 = m[0].startsWith("matrix3d");
+  const x = d3 ? p[12] : p[4];
+  const y = d3 ? p[13] : p[5];
+  return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+}
+
 function nativeHoles(host: DOMRect, frameH: number) {
   const holes: { x: number; y: number; w: number; h: number }[] = [];
   const push = (left: number, top: number, right: number, bottom: number) => {
@@ -1140,6 +1189,13 @@ function nativeHoles(host: DOMRect, frameH: number) {
     push(host.left, host.top, host.right, host.top + topH);
     const botH = (document.querySelector(".ebook-bottom") as HTMLElement | null)?.offsetHeight ?? 0;
     if (botH > 0) push(host.left, host.bottom - botH, host.right, host.bottom);
+    // 按钮在菜单外面，单独镂空才能点到；不把它算进菜单高度
+    const backEl = document.querySelector(".ebook-back");
+    if (backEl instanceof HTMLElement && backEl.parentElement) {
+      const rect = backEl.getBoundingClientRect();
+      const shift = cssTranslate(getComputedStyle(backEl.parentElement).transform);
+      if (rect.width > 1 && rect.height > 1) push(rect.left - shift.x, rect.top - shift.y, rect.right - shift.x, rect.bottom - shift.y);
+    }
   }
   if (pick.value) {
     const menu = document.querySelector(".sel-menu")?.getBoundingClientRect();
@@ -1260,6 +1316,7 @@ function prefetchAround(index: number) {
 
 async function showNativeAt(index: number, within: number) {
   await pushChapter(index, within);
+  if (scrubAnchor?.index === index) scrubAnchor = null;
   prefetchAround(index);
   syncNativeStyle();
   syncNativeFrame();
@@ -1308,15 +1365,13 @@ function bindNativeCallbacks() {
     toast(dir > 0 ? "最后一页" : "第一页");
   };
   w.__sparkNativePage = (index, page, pages, offset) => {
+    if (scrubAnchor?.index === index) scrubAnchor = null;
     const at = Math.max(0, offset ?? 0);
     nativeSpot = { index, offset: at };
     shownPage.value = page + 1;
     shownPages.value = Math.max(pages, 1);
-    const marks = view?.getSectionFractions?.() ?? [];
-    const start = marks[index] ?? 0;
-    const end = marks[index + 1] ?? 1;
     const within = pages <= 1 ? 0 : page / (pages - 1);
-    fraction.value = start + (end - start) * within;
+    fraction.value = bookFractionAt(readingWeightsNow(), index, within);
     // 原生翻进下一章时页脚马上换章节名，不等网页那边同步位置
     const title = sectionTitle(index);
     if (title?.label) {
@@ -1508,28 +1563,64 @@ async function syncNativeMarks() {
 
 let foliateSyncTimer = 0;
 let foliateSynced = "";
+/** 进度条或「回到原页」开始之后，还在飞的同步不能再把页拉走 */
+let foliateGen = 0;
+let foliateFlight: Promise<void> = Promise.resolve();
+
+function cancelFoliateSync() {
+  foliateGen += 1;
+  clearTimeout(foliateSyncTimer);
+  foliateSynced = "";
+}
+
 function scheduleFoliateSync(index: number, within: number) {
   const key = `${index}:${within.toFixed(3)}`;
   if (key === foliateSynced) return;
   clearTimeout(foliateSyncTimer);
+  const gen = foliateGen;
   foliateSyncTimer = window.setTimeout(() => {
+    if (gen !== foliateGen) return;
     foliateSynced = key;
     void syncFoliate(index, within);
   }, 1500);
 }
 
 async function syncFoliate(index: number, within: number) {
+  const gen = foliateGen;
   const renderer = view?.renderer as { goTo?: (target: { index: number; anchor: number }) => Promise<void> } | undefined;
-  if (!renderer?.goTo) return;
-  try {
-    await renderer.goTo({ index, anchor: within });
-  } catch (e) {
-    console.warn("同步阅读位置失败", e);
-  }
+  const goTo = renderer?.goTo?.bind(renderer);
+  if (!goTo || gen !== foliateGen) return;
+  const run = (async () => {
+    if (gen !== foliateGen) return;
+    try {
+      await goTo({ index, anchor: within });
+    } catch (e) {
+      console.warn("同步阅读位置失败", e);
+    }
+  })();
+  foliateFlight = run;
+  await run;
+}
+
+async function goToAnchor(index: number, within: number): Promise<boolean> {
+  const renderer = view?.renderer as { goTo?: (target: { index: number; anchor: number }) => Promise<void> } | undefined;
+  if (!renderer?.goTo) return false;
+  let ok = true;
+  const run = renderer.goTo({ index, anchor: within }).then(
+    () => undefined,
+    (e) => {
+      ok = false;
+      console.warn("跳转进度失败", e);
+    },
+  );
+  foliateFlight = run;
+  await run;
+  return ok;
 }
 
 function stopNativePages() {
-  clearTimeout(foliateSyncTimer);
+  cancelFoliateSync();
+  scrubAnchor = null;
   nativeOn.value = false;
   nativeSpot = null;
   shownPage.value = 0;
@@ -1556,6 +1647,10 @@ watch([chrome, sheet, pick, editing, editingSummary, flow, currentOverlay, askin
   syncNativeFrame();
 });
 watch(toastMessage, () => {
+  if (pdfBook) syncPdfFrame();
+  else syncNativeFrame();
+});
+watch(returnSpot, () => {
   if (pdfBook) syncPdfFrame();
   else syncNativeFrame();
 });
@@ -2191,11 +2286,20 @@ onMounted(async () => {
       watchSwipe(doc);
       void paint();
     }) as EventListener);
-    if (opened.name.toLowerCase().endsWith(".txt")) {
+    let openedSource = false;
+    await sourceLibrary.init();
+    if (sourceLibrary.record(props.id)) {
+      // 书源书按章打开。失败就停在错误页，不能改去读那本还没有正文的 txt
+      await sourceLibrary.hydrate(props.id);
+      sourceLinked.value = true;
+      await view.open(sourceLibrary.readerBook(props.id));
+      openedSource = true;
+    }
+    if (!openedSource && opened.name.toLowerCase().endsWith(".txt")) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`读取书籍失败：HTTP ${res.status}`);
       await view.open(txtBook(decodeTxt(new Uint8Array(await res.arrayBuffer())), opened.name));
-    } else {
+    } else if (!openedSource) {
       const book = await mod.makeBook(url);
       book.transformTarget?.addEventListener("data", (ev: Event & { detail?: { data?: unknown } }) => {
         if (typeof ev.detail?.data === "string") ev.detail.data = ev.detail.data.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
@@ -2203,7 +2307,6 @@ onMounted(async () => {
       if (pdfBook && pdfBridge()) stripPdfPaint(book);
       await view.open(book);
     }
-    info.value = [textOf(view.book.metadata?.title) || title.value, textOf(view.book.metadata?.author)].filter(Boolean).join("\n");
     view.addEventListener("draw-annotation", ((e: Event) => {
       const draw = (e as CustomEvent<{ draw: (fn: unknown, opts: unknown) => void }>).detail.draw;
       draw(underline, { color: palette.value.accent, width: 2 });
@@ -2224,7 +2327,8 @@ onMounted(async () => {
       const d = (e as CustomEvent<{ fraction?: number; cfi?: string; section?: { current?: number }; tocItem?: { label?: string; href?: string }; range?: Range }>).detail;
       // PDF 的页由原生画，网页阅读器停在哪页不算数，也不能拿它覆盖进度
       if (pdfOn.value) return;
-      fraction.value = d.fraction ?? fraction.value;
+      // 进度条已经按全书比例写好目标。还停在目标章时，不用这次回报盖掉它
+      if (scrubAnchor?.index !== d.section?.current) fraction.value = d.fraction ?? fraction.value;
       chapter.value = d.tocItem?.label ? horizontalPunct(d.tocItem.label.trim()) : chapter.value;
       chapterHref.value = d.tocItem?.href ?? chapterHref.value;
       currentCfi.value = d.cfi ?? currentCfi.value;
@@ -2245,15 +2349,18 @@ onMounted(async () => {
         for (const done of waiting) done();
       }
       const sectionIndex = d.section?.current;
+      if (sourceLinked.value && typeof sectionIndex === "number") sourceLibrary.warmAround(props.id, sectionIndex);
       const arm = typeof sectionIndex === "number" && !pdfBook && !webChapters.has(sectionIndex) && (!nativeOn.value || nativeFollow);
       if (restoreNative && !pdfBook && nativeBridge() && !webChapters.has(restoreNative.index)) {
         const target = restoreNative;
         restoreNative = null;
         nativeFollow = false;
+        scrubAnchor = null;
         void openAtOffset(target.index, target.offset);
       } else if (arm && typeof sectionIndex === "number") {
         nativeFollow = false;
-        armNative(sectionIndex, sectionWithin(sectionIndex, fraction.value));
+        const aimed = scrubAnchor?.index === sectionIndex ? scrubAnchor.within : null;
+        armNative(sectionIndex, aimed ?? sectionWithin(sectionIndex, fraction.value));
       }
       schedulePrefetch();
       scheduleSave(readingPoint(d.cfi ?? "", fraction.value));
@@ -2315,7 +2422,11 @@ async function revealWhenStyled() {
 }
 
 onBeforeUnmount(() => {
+  readerGone = true;
+  sourceLibrary.stopWarm(props.id);
+  stopSourceSeek();
   indexGen++;
+  indexing.value = false;
   window.clearTimeout(footTimer);
   removeBack();
   document.removeEventListener("visibilitychange", onHide);
@@ -2352,23 +2463,191 @@ function pdfToFraction(value: number): boolean {
   return true;
 }
 
-function jump(event: Event) {
-  const next = Number((event.target as HTMLInputElement).value) / 100;
-  const prev = fraction.value;
-  dragging.value = null;
+/** 这一次拖动开始时的那一页。松手后的进度更新不能改它 */
+let scrubOrigin: (HeldSpot & { pdfPage: number | null }) | null = null;
+/** 松手后滑条会被绑回全书百分比，浏览器会再发一次 input/change，这次不能当成新的拖动 */
+let scrubbing = false;
+
+function captureReturn(): HeldSpot & { pdfPage: number | null } {
+  const held = holdReadingSpot({
+    fraction: fraction.value,
+    cfi: currentCfi.value,
+    section: nativeOn.value && nativeSpot ? nativeSpot.index : null,
+    charOffset: nativeOn.value && nativeSpot ? nativeSpot.offset : null,
+  });
+  return { ...held, pdfPage: pdfOn.value ? Math.max(0, shownPage.value - 1) : null };
+}
+
+function scrubLabel(percent: number): string {
+  const shown = Math.max(0, Math.min(100, Math.round(percent)));
+  if (pdfOn.value || pdfBook) {
+    const count = Math.max(shownPages.value, 1);
+    const index = count <= 1 ? 0 : Math.round((shown / 100) * (count - 1));
+    return `${sectionLabel(index) || "进度"} · ${shown}%`;
+  }
+  const place = locateBookFraction(readingWeightsNow(), shown / 100);
+  return `${sectionLabel(place.index) || "进度"} · ${shown}%`;
+}
+
+const scrubText = computed(() => (dragging.value == null ? "" : scrubLabel(dragging.value)));
+
+function onScrub(event: Event) {
+  if (scrubbing || !event.isTrusted) return;
+  const value = Number((event.target as HTMLInputElement).value);
+  if (!Number.isFinite(value)) return;
+  if (!scrubOrigin) scrubOrigin = captureReturn();
+  dragging.value = value;
+}
+
+async function seekBook(next: number): Promise<boolean> {
+  const clamped = Math.min(1, Math.max(0, next));
+  if (pdfBook) {
+    if (pdfToFraction(clamped)) return true;
+    cancelFoliateSync();
+    await foliateFlight;
+    nativeFollow = true;
+    try {
+      await view?.goToFraction(clamped);
+      return true;
+    } catch (e) {
+      console.warn("跳转进度失败", e);
+      return false;
+    }
+  }
+  const place = locateBookFraction(readingWeightsNow(), clamped);
+  const previousFraction = fraction.value;
+  const previousChapter = chapter.value;
+  const previousHref = chapterHref.value;
+  cancelFoliateSync();
+  await foliateFlight;
+  fraction.value = bookFractionAt(readingWeightsNow(), place.index, place.within);
+  const title = sectionTitle(place.index);
+  if (title?.label) {
+    chapter.value = title.label;
+    chapterHref.value = title.href;
+  }
+  const revert = () => {
+    fraction.value = previousFraction;
+    chapter.value = previousChapter;
+    chapterHref.value = previousHref;
+  };
+  if (webChapters.has(place.index)) {
+    nativeFollow = true;
+    nativeOn.value = false;
+    scrubAnchor = null;
+    try {
+      nativeBridge()?.setVisible(false);
+    } catch {
+      /* 桌面没有这个接口 */
+    }
+    if (!(await goToAnchor(place.index, place.within))) {
+      revert();
+      return false;
+    }
+    return true;
+  }
+  scrubAnchor = place;
   nativeFollow = true;
-  if (!pdfToFraction(next)) void view?.goToFraction(next);
-  backTo.value = prev;
+  const landed = await goToAnchor(place.index, place.within);
+  if (!nativeBridge() && scrubAnchor === place) scrubAnchor = null;
+  if (!landed) {
+    if (scrubAnchor === place) scrubAnchor = null;
+    revert();
+    return false;
+  }
+  return true;
+}
+
+async function onScrubEnd(event: Event) {
+  if (scrubbing || !event.isTrusted) return;
+  scrubbing = true;
+  const value = Number((event.target as HTMLInputElement).value);
+  const origin = scrubOrigin ?? captureReturn();
+  scrubOrigin = null;
+  dragging.value = null;
+  if (!Number.isFinite(value)) {
+    await nextTick();
+    scrubbing = false;
+    return;
+  }
+  returnSpot.value = origin;
   window.setTimeout(() => {
-    if (backTo.value === prev) backTo.value = null;
+    if (returnSpot.value === origin) returnSpot.value = null;
   }, 4000);
+  try {
+    const moved = await seekBook(value / 100);
+    if (!moved && returnSpot.value === origin) returnSpot.value = null;
+  } finally {
+    await nextTick();
+    scrubbing = false;
+  }
+}
+
+async function applyReturn(spot: HeldSpot & { pdfPage: number | null }) {
+  if (spot.pdfPage != null && pdfBridge()) {
+    pdfBridge()?.setPage(spot.pdfPage);
+    return;
+  }
+  const target = restoreTarget(spot);
+  if (target.kind === "offset" && nativeBridge() && !pdfBook && !webChapters.has(target.section)) {
+    restoreNative = { index: target.section, offset: target.charOffset };
+    nativeFollow = false;
+    scrubAnchor = null;
+    keepWebPlace = true;
+    try {
+      if (spot.cfi && view) {
+        try {
+          await view.goTo(spot.cfi);
+        } catch (e) {
+          console.warn("回到原页失败", e);
+        }
+      }
+      if (restoreNative) {
+        const pending = restoreNative;
+        restoreNative = null;
+        await openAtOffset(pending.index, pending.offset);
+      }
+    } finally {
+      keepWebPlace = false;
+    }
+    return;
+  }
+  nativeFollow = true;
+  scrubAnchor = null;
+  if (spot.cfi && view) {
+    try {
+      await view.goTo(spot.cfi);
+    } catch (e) {
+      console.warn("回到原页失败", e);
+    }
+    return;
+  }
+  const fractionBack = target.kind === "fraction" ? target.fraction : spot.fraction;
+  try {
+    await view?.goToFraction(fractionBack);
+  } catch (e) {
+    console.warn("回到原页失败", e);
+    const place = locateBookFraction(readingWeightsNow(), fractionBack);
+    await goToAnchor(place.index, place.within);
+  }
 }
 
 function restore() {
-  if (backTo.value == null) return;
-  nativeFollow = true;
-  if (!pdfToFraction(backTo.value)) void view?.goToFraction(backTo.value);
-  backTo.value = null;
+  const spot = returnSpot.value;
+  if (!spot) return;
+  returnSpot.value = null;
+  scrubOrigin = null;
+  void (async () => {
+    scrubbing = true;
+    try {
+      cancelFoliateSync();
+      await foliateFlight;
+      await applyReturn(spot);
+    } finally {
+      await nextTick();
+      scrubbing = false;
+    }
+  })();
 }
 
 function goTo(target: string) {
@@ -2460,6 +2739,200 @@ const currentTocIndex = computed(() => {
   return byHref >= 0 ? byHref : toc.value.findIndex((t) => t.label === chapter.value);
 });
 
+function sourceChapterIndex(): number {
+  const href = chapterHref.value;
+  const n = Number(href);
+  if (href !== "" && Number.isInteger(n) && n >= 0) return n;
+  return currentTocIndex.value >= 0 ? currentTocIndex.value : 0;
+}
+
+async function downloadRest() {
+  if (sourceSwitching.value) return;
+  try {
+    await sourceLibrary.download(props.id, "rest", sourceChapterIndex());
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function downloadWhole() {
+  if (sourceSwitching.value) return;
+  try {
+    await sourceLibrary.download(props.id, "all", 0);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function stopSourceSeek() {
+  seekSerial += 1;
+  seekHandle?.cancel();
+  seekHandle = null;
+}
+
+/** 打开下载面板时按书名去其他已启用书源里找。同一个网址只留一行，点一行才拉目录。 */
+async function startSourceSeek() {
+  stopSourceSeek();
+  const serial = seekSerial;
+  const meta = sourceLibrary.record(props.id);
+  sourceHits.value = [];
+  sourceSeekDone.value = 0;
+  sourceSeekTotal.value = 0;
+  if (!meta?.name.trim()) return;
+  const bookName = meta.name.trim();
+  try {
+    await bookSources.init();
+  } catch (e) {
+    if (serial !== seekSerial) return;
+    toast(e instanceof Error ? e.message : String(e));
+    return;
+  }
+  if (serial !== seekSerial) return;
+  const currentUrl = meta.sourceUrl.trim();
+  const seenUrl = new Set<string>();
+  const others = bookSources.sources.value.filter((item) => {
+    if (item.enabled === false || (item.bookSourceType ?? 0) !== 0) return false;
+    const url = item.bookSourceUrl.trim();
+    if (!url || url === currentUrl || seenUrl.has(url)) return false;
+    seenUrl.add(url);
+    return true;
+  });
+  sourceSeekTotal.value = others.length;
+  if (!others.length) return;
+  const wanted = plainText(bookName) || bookName;
+  const handle = startLiveSearch(others, bookName, {
+    onHits: (added) => {
+      if (serial !== seekSerial) return;
+      const shown = added.map((hit) => ({
+        ...hit,
+        name: plainText(hit.name) || hit.name,
+        author: plainText(hit.author),
+        intro: plainText(hit.intro),
+        lastChapter: plainText(hit.lastChapter),
+      }));
+      sourceHits.value = rankSourceHits(wanted, sourceHits.value.concat(shown), currentUrl);
+    },
+    onProgress: (done, total) => {
+      if (serial !== seekSerial) return;
+      sourceSeekDone.value = done;
+      sourceSeekTotal.value = total;
+    },
+    onFailure: () => {},
+  });
+  if (serial !== seekSerial) {
+    handle.cancel();
+    return;
+  }
+  seekHandle = handle;
+}
+
+watch(sheet, (value) => {
+  if (value === "download") void startSourceSeek();
+  else stopSourceSeek();
+});
+
+/** 书源书才区分：已经有正文的用现在的正文色，还没有的用灰色。 */
+function sourceLater(href: string): boolean {
+  if (!sourceLinked.value) return false;
+  const index = Number(href);
+  if (!Number.isInteger(index) || href !== String(index)) return false;
+  return !sourceLibrary.have[props.id]?.[index];
+}
+
+function clearSourceCaches() {
+  chapterJson.clear();
+  chapterDocs.clear();
+  chapterBusy.clear();
+  sentChapters.clear();
+  webChapters.clear();
+  emptySections.clear();
+  indexed.value = [];
+  indexGen += 1;
+  searchFrom = 0;
+  indexing.value = false;
+  restoreNative = null;
+  nativeFollow = true;
+}
+
+/** 新目录接上当前阅读页。先让旧的一页留着，新章节准备好再换，不盖住整页。 */
+async function retargetSourceBook(index: number) {
+  const node = view;
+  if (readerGone || !node || pdfBook) {
+    sourceLibrary.releaseStale(props.id);
+    return;
+  }
+  const book = sourceLibrary.readerBook(props.id);
+  const last = Math.max(0, book.sections.length - 1);
+  const target = Math.min(Math.max(0, index), last);
+  const showNow = () => {
+    clearSourceCaches();
+    toc.value = withPercent(flatToc(node.book?.toc));
+    const label = toc.value[target]?.label;
+    if (label) chapter.value = label;
+    chapterHref.value = String(target);
+  };
+  try {
+    try {
+      await node.replaceBook(book, target, showNow);
+    } catch (e) {
+      console.warn("换书源后重开阅读页", e);
+      if (readerGone) return;
+      node.close();
+      await node.open(book);
+      applyLayout();
+      showNow();
+      await node.goTo(target);
+    }
+    if (readerGone) return;
+    applyLayout();
+    toc.value = withPercent(flatToc(node.book?.toc));
+    void paint();
+  } finally {
+    sourceLibrary.releaseStale(props.id);
+  }
+}
+
+function switchNotice(result: SwitchSourceResult, name: string): string {
+  const head = `已换到${name}`;
+  if (!result.aligned) {
+    if (result.kept > 0) return `${head}。当前章对不上新目录，从附近继续，对得上的 ${result.kept} 章正文留着`;
+    if (result.had) return `${head}。章节对不上，已下载的正文没法沿用，从当前章节附近继续`;
+    return `${head}。章节对不上，从当前章节附近继续`;
+  }
+  if (result.kept > 0) return `${head}，留下 ${result.kept} 章已下载的正文`;
+  return head;
+}
+
+async function switchSourceHit(hit: Hit) {
+  if (sourceSwitching.value) return;
+  if (!sourceLibrary.record(props.id)) return;
+  sourceSwitching.value = true;
+  try {
+    const result = await sourceLibrary.switchSource(
+      props.id,
+      { source: hit.source, bookUrl: hit.bookUrl, name: plainText(hit.name) || hit.name, author: plainText(hit.author), intro: plainText(hit.intro) },
+      () => sourceChapterIndex(),
+    );
+    if (readerGone) {
+      sourceLibrary.releaseStale(props.id);
+      return;
+    }
+    await retargetSourceBook(result.index);
+    if (readerGone) return;
+    toast(switchNotice(result, plainText(hit.source.bookSourceName) || hit.source.bookSourceName));
+    if (sheet.value === "download") void startSourceSeek();
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+  } finally {
+    sourceSwitching.value = false;
+  }
+}
+
+function stopSourceDownload() {
+  sourceLibrary.stop(props.id);
+  toast("已停止下载");
+}
+
 function stepChapter(dir: number) {
   const items = toc.value;
   if (!items.length) return;
@@ -2473,7 +2946,7 @@ async function openPanel(which: "toc" | "notes" | "marks" | "search") {
   tab.value = which;
   sheet.value = "panel";
   if (which === "search") {
-    if (!indexStarted) void indexBook();
+    if (!indexing.value && searchFrom < bookSections().length) void indexBook();
     await nextTick();
     findInput.value?.focus();
     return;
@@ -2558,45 +3031,55 @@ const searchHits = computed(() => {
   return out;
 });
 
-let indexStarted = false;
-
 /**
- * 第一次打开搜索时才读全书正文。只留纯文本，不把每章的文档都留在内存里；
- * 结果分批交给界面，避免每读一章就把已读的部分重新搜一遍
+ * 第一次打开搜索时才读正文。书源书只搜已经下载的章，缺的章不会去抓。
+ * 关掉搜索面板或离开阅读页就停，不再打开后面的章。已经索引的范围留着，不另存一份全书。
  */
 async function indexBook() {
+  if (indexing.value) return;
   const gen = ++indexGen;
-  indexStarted = true;
   indexing.value = true;
-  indexed.value = [];
   const sections = bookSections();
-  const found: { index: number; plain: string; fold?: string }[] = [];
+  if (searchFrom === 0) indexed.value = [];
+  const found = indexed.value.slice();
   let shownAt = performance.now();
-  for (let i = 0; i < sections.length; i++) {
-    if (gen !== indexGen) return;
-    const section = sections[i];
-    if (!section?.createDocument || section.linear === "no") continue;
-    let doc = chapterDocs.get(i);
-    if (!doc) {
-      try {
-        doc = await section.createDocument();
-      } catch {
-        continue;
+  const fromShelf = sourceLinked.value;
+  await walkSearchChapters({
+    count: sections.length,
+    start: searchFrom,
+    cancelled: () => gen !== indexGen || sheet.value !== "panel" || tab.value !== "search",
+    sourceText: fromShelf ? (index) => sourceLibrary.chapterText(props.id, index) : undefined,
+    load: fromShelf
+      ? undefined
+      : async (index) => {
+          const section = sections[index];
+          if (!section?.createDocument || section.linear === "no") return undefined;
+          let doc = chapterDocs.get(index);
+          if (!doc) {
+            try {
+              doc = await section.createDocument();
+            } catch {
+              return undefined;
+            }
+          }
+          const plain = plainOf(doc);
+          doc = undefined;
+          return plain;
+        },
+    wait: () => wait(0),
+    stepped: (index) => {
+      searchFrom = index + 1;
+    },
+    accept: (index, plain) => {
+      // 竖排标点换成横排再搜，输入的《》也能找到正文里的︽︾。长度不变，偏移照旧
+      const fold = horizontalPunct(plain.toLowerCase());
+      found.push(fold.length === plain.length ? { index, plain, fold } : { index, plain });
+      if (performance.now() - shownAt > 400) {
+        indexed.value = found.slice();
+        shownAt = performance.now();
       }
-      if (gen !== indexGen) return;
-    }
-    const plain = plainOf(doc);
-    doc = undefined;
-    if (!plain.trim()) continue;
-    // 竖排标点换成横排再搜，输入的《》也能找到正文里的︽︾。长度不变，偏移照旧
-    const fold = horizontalPunct(plain.toLowerCase());
-    found.push(fold.length === plain.length ? { index: i, plain, fold } : { index: i, plain });
-    if (performance.now() - shownAt > 400) {
-      indexed.value = found.slice();
-      shownAt = performance.now();
-    }
-    await wait(0);
-  }
+    },
+  });
   if (gen !== indexGen) return;
   indexed.value = found;
   indexing.value = false;
@@ -3126,7 +3609,7 @@ function dateLabel(iso: string) {
           <Icon name="bookmark" :style="{ fill: marked ? 'currentColor' : 'none' }" />
         </button>
         <button class="ib" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>
-        <button class="ib" title="书籍信息" @click="sheet = 'info'"><Icon name="more" /></button>
+        <button v-if="sourceLinked" class="ib" :class="{ on: sourceJob?.running }" title="下载" @click="sheet = 'download'"><Icon name="down" /></button>
       </div>
     </Transition>
 
@@ -3140,14 +3623,14 @@ function dateLabel(iso: string) {
               min="0"
               max="100"
               :value="dragging ?? Math.round(fraction * 100)"
-              @input="dragging = Number(($event.target as HTMLInputElement).value)"
-              @change="jump"
+              @input="onScrub"
+              @change="onScrubEnd"
             />
-            <span v-if="dragging != null" class="ebook-bub" :style="{ left: dragging + '%' }">{{ chapter || "进度" }} · {{ dragging }}%</span>
+            <span v-if="dragging != null" class="ebook-bub" :style="{ left: dragging + '%' }">{{ scrubText }}</span>
           </span>
           <button @click="stepChapter(1)">下一章</button>
         </div>
-        <button v-if="backTo != null" class="ebook-back" @click="restore">↩ 回到 {{ Math.round(backTo * 100) }}%</button>
+        <button v-if="returnSpot" class="ebook-back" @click="restore">↩ 回到 {{ Math.round(returnSpot.fraction * 100) }}%</button>
         <div class="ebook-tools">
           <button @click="openPanel('toc')"><Icon name="outline" />目录</button>
           <button @click="writePageNote"><Icon name="pen" />笔记</button>
@@ -3204,7 +3687,7 @@ function dateLabel(iso: string) {
                 v-for="(item, i) in toc"
                 :key="item.href + i"
                 class="toc-row"
-                :class="{ on: i === currentTocIndex }"
+                :class="{ on: i === currentTocIndex, later: sourceLater(item.href) }"
                 :style="{ paddingLeft: 16 + item.depth * 16 + 'px' }"
                 @click="goTo(item.href)"
               >
@@ -3303,9 +3786,28 @@ function dateLabel(iso: string) {
           </template>
           <p v-if="pdfBook" class="ghint">PDF 按原样显示，左右滑动或点两侧翻页。双指捏合或双击可以放大，放大后单指拖动查看。字号、行距和页边距对它不起作用。</p>
         </template>
-        <template v-else-if="sheet === 'info'">
-          <h2>书籍信息</h2>
-          <p class="ebook-info">{{ info }}</p>
+        <template v-else-if="sheet === 'download'">
+          <h2>下载</h2>
+          <p v-if="sourceJob?.running" class="ghint" style="padding: 0 16px 8px">正在下载 {{ sourceJob.done }} / {{ sourceJob.total }}<template v-if="sourceJob.title"> · {{ sourceJob.title }}</template></p>
+          <p v-else-if="sourceJob && sourceJob.failed" class="ghint" style="padding: 0 16px 8px">{{ sourceJob.failed }} 章失败，可以再下一次</p>
+          <p v-else class="ghint" style="padding: 0 16px 8px">下载在后台进行，不用等下完再看。当前：{{ chapter || "开头" }}</p>
+          <button class="row" :disabled="sourceSwitching" @click="downloadRest">
+            <span class="main"><div class="name">从当前章节下载后续</div><div class="sub">从这一章开始，把还没下载的章节抓到本地</div></span>
+          </button>
+          <button class="row" :disabled="sourceSwitching" @click="downloadWhole">
+            <span class="main"><div class="name">下载整本</div><div class="sub">从第一章开始，已经下过的会跳过</div></span>
+          </button>
+          <button v-if="sourceJob?.running" class="row dgr" @click="stopSourceDownload">停止下载</button>
+          <div class="sec">切换书源</div>
+          <p class="ghint" style="padding: 0 16px 8px">已搜 {{ sourceSeekDone }} / {{ sourceSeekTotal }}</p>
+          <p v-if="sourceSwitching" class="ghint" style="padding: 0 16px 8px">正在换书源，这一页可以继续看</p>
+          <button v-for="hit in sourceHits" :key="hit.source.bookSourceUrl" class="row" :disabled="sourceSwitching" @click="switchSourceHit(hit)">
+            <span class="main">
+              <div class="name">{{ plainText(hit.source.bookSourceName) || hit.source.bookSourceName }}</div>
+              <div class="sub">{{ plainText(hit.name) || hit.name }}</div>
+              <div v-if="plainText(hit.lastChapter)" class="sub">{{ plainText(hit.lastChapter) }}</div>
+            </span>
+          </button>
         </template>
       </div>
     </div>

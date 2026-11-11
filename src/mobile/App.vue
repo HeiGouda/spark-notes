@@ -4,6 +4,7 @@ import Icon from "./Icon.vue";
 import { useMobile } from "./store";
 import { useMobileAi } from "./ai";
 import { useShelf } from "./shelf";
+import { useBookSources } from "./booksource/store";
 import { activeTab, currentOverlay, exitBump, open, page, reset, tab, toastMessage, type Tab } from "./nav";
 import WelcomePage from "./pages/WelcomePage.vue";
 import VaultForm from "./pages/VaultForm.vue";
@@ -20,6 +21,13 @@ import AiModelsPage from "./pages/AiModelsPage.vue";
 import AiModelFormPage from "./pages/AiModelFormPage.vue";
 import ReaderSettingsPage from "./pages/ReaderSettingsPage.vue";
 import AboutPage from "./pages/AboutPage.vue";
+import BookSourcesPage from "./pages/BookSourcesPage.vue";
+import SourceAddPage from "./pages/SourceAddPage.vue";
+import SourceImportPage from "./pages/SourceImportPage.vue";
+import SourceDetailPage from "./pages/SourceDetailPage.vue";
+import SourceSearchPage from "./pages/SourceSearchPage.vue";
+import SourceDownloadPage from "./pages/SourceDownloadPage.vue";
+import SourceBookPage from "./pages/SourceBookPage.vue";
 import AiSheet from "./chat/AiSheet.vue";
 import ReaderPage from "./pages/ReaderPage.vue";
 import DiagramPage from "./pages/DiagramPage.vue";
@@ -32,6 +40,7 @@ import AskDialog from "./overlays/AskDialog.vue";
 const store = useMobile();
 const ai = useMobileAi();
 const shelf = useShelf();
+const bookSources = useBookSources();
 const ready = ref(false);
 const startError = ref("");
 
@@ -44,7 +53,7 @@ const TABS: [Tab, string, "folder" | "book" | "spark" | "me"][] = [
 
 onMounted(async () => {
   try {
-    await Promise.all([store.init(), ai.init(), shelf.init()]);
+    await Promise.all([store.init(), ai.init(), shelf.init(), bookSources.init()]);
     reset(store.homePage === "welcome" ? { p: "welcome" } : { p: "files", path: "" });
   } catch (e) {
     startError.value = e instanceof Error ? e.message : String(e);
@@ -96,6 +105,29 @@ watch(
         <ReaderPage v-else-if="page.p === 'note'" :key="`${page.path}#${page.heading ?? ''}`" :path="page.path" :heading="page.heading" />
         <DiagramPage v-else-if="page.p === 'diagram'" :key="page.path" :path="page.path" />
         <EbookPage v-else-if="page.p === 'ebook'" :key="page.id" :id="page.id" />
+        <BookSourcesPage v-else-if="page.p === 'book-sources'" />
+        <SourceAddPage v-else-if="page.p === 'source-add'" />
+        <SourceImportPage v-else-if="page.p === 'source-import'" />
+        <SourceDetailPage v-else-if="page.p === 'source-detail'" :key="page.url" :url="page.url" />
+        <SourceSearchPage v-else-if="page.p === 'source-search'" />
+        <SourceBookPage
+          v-else-if="page.p === 'source-book'"
+          :key="page.source + page.bookUrl"
+          :source="page.source"
+          :book-url="page.bookUrl"
+          :name="page.name"
+          :author="page.author"
+          :cover="page.cover"
+          :intro="page.intro"
+        />
+        <SourceDownloadPage
+          v-else-if="page.p === 'source-download'"
+          :key="page.source + page.bookUrl"
+          :source="page.source"
+          :book-url="page.bookUrl"
+          :name="page.name"
+          :author="page.author"
+        />
       </main>
       <nav v-if="activeTab" class="m-tabs">
         <button v-for="[key, label, icon] in TABS" :key="key" :class="{ on: activeTab === key }" @click="tab(key)">

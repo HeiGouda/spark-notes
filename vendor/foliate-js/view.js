@@ -303,6 +303,41 @@ export class View extends HTMLElement {
             })
         }
     }
+    /**
+     * 换成另一本书的目录，当前这一页先留着。
+     * 进度算完再换章节，新的一章排好才盖上来，阅读页不会整页空白卡住。
+     */
+    async replaceBook(book, index, beforeShow) {
+        if (!this.renderer || !book?.sections?.length) throw new Error('换不了这本书')
+        const next = Math.max(0, Math.min(index | 0, book.sections.length - 1))
+        // 先在旁边把新目录的进度算完。这期间当前页还是旧的，阅读不会被整页挡住。
+        let sectionProgress = this.#sectionProgress
+        let tocProgress = this.#tocProgress
+        let pageProgress = this.#pageProgress
+        if (book.splitTOCHref && book.getTOCFragment) {
+            const ids = book.sections.map(s => s.id)
+            sectionProgress = new SectionProgress(book.sections, 1500, 1600)
+            const splitHref = book.splitTOCHref.bind(book)
+            const getFragment = book.getTOCFragment.bind(book)
+            tocProgress = new TOCProgress()
+            await tocProgress.init({
+                toc: book.toc ?? [], ids, splitHref, getFragment })
+            pageProgress = new TOCProgress()
+            await pageProgress.init({
+                toc: book.pageList ?? [], ids, splitHref, getFragment })
+        }
+        if (!this.renderer || !this.isConnected) return
+        this.#sectionProgress = sectionProgress
+        this.#tocProgress = tocProgress
+        this.#pageProgress = pageProgress
+        this.book = book
+        if (book && !book[bookOwner]) book[bookOwner] = this
+        this.renderer.bookDir = book.dir
+        this.renderer.sections = book.sections
+        beforeShow?.()
+        await this.renderer.goTo({ index: next, reload: true })
+        this.history.pushState(next)
+    }
     close() {
         const book = this.book
         this.renderer?.destroy()

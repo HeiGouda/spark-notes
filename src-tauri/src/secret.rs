@@ -53,6 +53,40 @@ pub fn delete_secret(account: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 用当前 Windows 用户的 DPAPI 加密。只跟用户绑定，不跟安装目录绑定，重装覆盖程序目录后仍能解开。
+#[cfg(windows)]
+pub fn protect_local(plain: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let mut owned = plain.to_vec();
+    let input = CRYPT_INTEGER_BLOB { cbData: owned.len() as u32, pbData: owned.as_mut_ptr() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let ok = unsafe { CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output) };
+    if ok == 0 || output.pbData.is_null() {
+        return Err(format!("无法保护凭据：{}", std::io::Error::last_os_error()));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe { LocalFree(output.pbData.cast()) };
+    Ok(bytes)
+}
+
+/// 解开 `protect_local` 的结果。失败时不带回明文。
+#[cfg(windows)]
+pub fn unprotect_local(blob: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+    let mut owned = blob.to_vec();
+    let input = CRYPT_INTEGER_BLOB { cbData: owned.len() as u32, pbData: owned.as_mut_ptr() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let ok = unsafe { CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output) };
+    if ok == 0 || output.pbData.is_null() {
+        return Err(format!("无法读取受保护的凭据：{}", std::io::Error::last_os_error()));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
+    unsafe { LocalFree(output.pbData.cast()) };
+    Ok(bytes)
+}
+
 /// 钥匙串里的“服务”名，账号名沿用各处传入的 account
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "Spark";

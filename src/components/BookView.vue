@@ -4,11 +4,11 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import Icon from "./Icon.vue";
 import { deskApi, type ReadPoint } from "../lib/deskApi";
-import { READ_FONT_MAX, READ_FONT_MIN, bookKeyAction, chapterPlace, chapterSpan, cfiSection, hitOccurrence, matchOffset, nextTocOpen, tocOpenAfterPointer, openFailText, pdfGrabAction, pdfGrabEligible, pdfGrabNudge, pdfSideButtons, progressWriteMs, readerZoomed, readingColumn, textSelected, tocItemPercent, type ReadFlow, type ReadFont } from "../lib/deskShelf";
+import { READ_FONT_MAX, READ_FONT_MIN, READ_LEADING_MAX, READ_LEADING_MIN, READ_LEADING_STEP, READ_MARGIN_MAX, READ_MARGIN_MIN, READ_MARGIN_STEP, bookKeyAction, chapterPlace, chapterSpan, cfiSection, formatDeskLeading, hitOccurrence, matchOffset, nextTocOpen, tocOpenAfterPointer, openFailText, pdfGrabAction, pdfGrabEligible, pdfGrabNudge, pdfSideButtons, progressWriteMs, readerZoomed, readingColumn, textSelected, tocItemPercent, type ReadFlow, type ReadFont } from "../lib/deskShelf";
 import { submittedFindQuery } from "../lib/readerPerf";
 import { bookStem } from "../mobile/shelf";
 import { decodeTxt, txtBook } from "../mobile/reader/txt";
-import { DESK_LEADING, READER_THEMES, isReaderTheme, readerChromeVars, readerCss, type ReaderFont } from "../mobile/reader/style";
+import { READER_THEMES, isReaderTheme, readerChromeVars, readerCss, type ReaderFont } from "../mobile/reader/style";
 import { horizontalPunct } from "../mobile/reader/punct";
 import serifFont from "../mobile/fonts/NotoSerifSC-Regular-gb2312.woff2?url";
 import kaiFont from "../mobile/fonts/LXGWWenKai-Regular-gb2312.woff2?url";
@@ -88,6 +88,8 @@ const zoomSrc = ref("");
 const grabOn = ref(false);
 const grabbing = ref(false);
 const pageEdge = ref({ atStart: false, atEnd: false });
+/** 翻页按钮占掉的左右空档。正文从这里往里排，不压到按钮上。 */
+const TURN_LANE = 64;
 const pdfSides = computed(() => pdfSideButtons({
   pdf: /\.pdf$/i.test(tab.value?.fileName ?? ""),
   mode: tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : "scroll",
@@ -97,6 +99,7 @@ const pdfSides = computed(() => pdfSideButtons({
 const flowLabel = computed(() => (tab.value && reading.bookFlow(tab.value.id, tab.value.fixed) === "page" ? "左右翻页" : "上下滚动"));
 const readPalette = computed(() => READER_THEMES[reading.readerTheme]);
 const toolbarStyle = computed(() => ({ ...readerChromeVars(readPalette.value), background: readPalette.value.bg }));
+const pageStyle = computed(() => ({ background: readPalette.value.bg, "--turn-lane": pdfSides.value.show ? `${TURN_LANE}px` : "0px" }));
 
 let view: FoliateView | null = null;
 let marked = "";
@@ -258,14 +261,16 @@ function applyLayout() {
     r.removeAttribute("data-leading");
     return;
   }
-  const box = readingColumn(reading.margin, reading.size, host.value?.clientWidth ?? 0);
+  const lane = pdfSides.value.show ? TURN_LANE : 0;
+  const pageWidth = pageEl.value?.clientWidth ?? host.value?.clientWidth ?? 0;
+  const box = readingColumn(reading.margin, reading.size, Math.max(0, pageWidth - lane * 2));
   const mode: ReadFlow = reading.bookFlow(tab.value.id, false);
   const key = `${box.maxInline}|${box.vertMargin}|${mode}|${reading.size}|${reading.leading}|${reading.font}|${reading.readerTheme}`;
   if (key === layoutKey) return;
   layoutKey = key;
   r.style.background = colors.bg;
   // 栏宽最后写。它会触发布局；行距样式要先写上，否则竖排书会按旧方向排完就不再重排
-  r.setAttribute("data-leading", DESK_LEADING[reading.leading]);
+  r.setAttribute("data-leading", formatDeskLeading(reading.leading));
   r.setAttribute("flow", mode === "scroll" ? "scrolled" : "paginated");
   r.setAttribute("max-column-count", "1");
   r.setAttribute("gap", "0%");
@@ -820,7 +825,7 @@ function onPointerDown(e: MouseEvent) {
 }
 
 watch(() => [reading.size, reading.leading, reading.margin, reading.font, reading.readerTheme, tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : ""] as const, () => {
-  applyLayout();
+  void nextTick(() => applyLayout());
 });
 
 onMounted(async () => {
@@ -1039,14 +1044,18 @@ onBeforeUnmount(() => {
             </div>
             <div class="set-row">
               <span class="set-label">行距</span>
-              <div class="set-choice" role="group" aria-label="行距">
-                <button v-for="item in (['紧凑', '标准', '宽松'] as const)" :key="item" type="button" :class="{ 'is-on': reading.leading === item }" :aria-pressed="reading.leading === item" @click="reading.setLeading(item)">{{ item }}</button>
+              <div class="set-step" role="group" aria-label="行距">
+                <button type="button" aria-label="减小行距" :disabled="reading.leading <= READ_LEADING_MIN" @click="reading.setLeading(reading.leading - READ_LEADING_STEP)">－</button>
+                <span class="set-num">{{ formatDeskLeading(reading.leading) }}</span>
+                <button type="button" aria-label="增大行距" :disabled="reading.leading >= READ_LEADING_MAX" @click="reading.setLeading(reading.leading + READ_LEADING_STEP)">＋</button>
               </div>
             </div>
             <div class="set-row">
               <span class="set-label">页边距</span>
-              <div class="set-choice" role="group" aria-label="页边距">
-                <button v-for="item in (['窄', '标准', '宽'] as const)" :key="item" type="button" :class="{ 'is-on': reading.margin === item }" :aria-pressed="reading.margin === item" @click="reading.setMargin(item)">{{ item }}</button>
+              <div class="set-step" role="group" aria-label="页边距">
+                <button type="button" aria-label="减小页边距" :disabled="reading.margin <= READ_MARGIN_MIN" @click="reading.setMargin(reading.margin - READ_MARGIN_STEP)">－</button>
+                <span class="set-num">{{ reading.margin }}</span>
+                <button type="button" aria-label="增大页边距" :disabled="reading.margin >= READ_MARGIN_MAX" @click="reading.setMargin(reading.margin + READ_MARGIN_STEP)">＋</button>
               </div>
             </div>
             <div class="set-row">
@@ -1061,8 +1070,8 @@ onBeforeUnmount(() => {
       <button v-if="!findOpen" class="btn book-find-open" type="button" title="查找" aria-label="查找" @click="openFind"><Icon name="search" /></button>
     </div>
     <div class="book-stage">
-    <div ref="pageEl" class="book-page" :class="{ 'has-sides': pdfSides.show }" :style="{ background: readPalette.bg }" tabindex="0" @wheel="onWheel" @keydown="onBookKey($event)">
-      <button v-if="pdfSides.show" class="book-side book-side-prev" type="button" title="上一页" aria-label="上一页" :disabled="pdfSides.prevDisabled" @click="reading.bridge?.prev()"><Icon name="left" sm /></button>
+    <div ref="pageEl" class="book-page" :class="{ 'has-sides': pdfSides.show }" :style="pageStyle" tabindex="0" @wheel="onWheel" @keydown="onBookKey($event)">
+      <button v-if="pdfSides.show" class="book-turn book-turn-prev" type="button" title="上一页" aria-label="上一页" :disabled="pdfSides.prevDisabled" @mousedown.prevent @click="reading.bridge?.prev()"><Icon name="left" /></button>
       <div v-if="findOpen" class="book-find">
         <div class="book-find-row">
           <input ref="findInput" v-model="query" type="text" placeholder="查找" aria-label="在这本书里查找" @keydown.enter.prevent="submitFind" @keydown.esc.prevent="closeFind" />
@@ -1075,7 +1084,7 @@ onBeforeUnmount(() => {
         </ul>
       </div>
       <div ref="host" class="book-host" :class="{ 'is-pending': !ready }" />
-      <button v-if="pdfSides.show" class="book-side book-side-next" type="button" title="下一页" aria-label="下一页" :disabled="pdfSides.nextDisabled" @click="reading.bridge?.next()"><Icon name="right" sm /></button>
+      <button v-if="pdfSides.show" class="book-turn book-turn-next" type="button" title="下一页" aria-label="下一页" :disabled="pdfSides.nextDisabled" @mousedown.prevent @click="reading.bridge?.next()"><Icon name="right" /></button>
       <div v-if="grabOn" class="book-pan" :class="{ 'is-grabbing': grabbing }" @pointerdown="onPanDown" @pointermove="onPanMove" @pointerup="onPanUp" @pointercancel="onPanUp" @click.prevent.stop />
       <p v-if="opening && !error" class="book-error is-opening">正在打开…</p>
       <p v-if="error" class="book-error">{{ error }}</p>

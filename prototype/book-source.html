@@ -1,0 +1,1885 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spark · 添加书源 / 换源 · 可交互原型</title>
+<style>
+/* ============================================================
+   设计令牌：照 src/styles/tokens.css 抄的，只保留移动端用到的
+   颜色/字体与 mobile.css 的类名对齐，方便原型→真机像素级还原
+   ============================================================ */
+.screen {
+  --chrome:#F3F4F7; --paper:#FFFFFF; --ink:#1E2330; --ink-2:#454C5C; --muted:#7A8191;
+  --line:#E1E4EA; --line-strong:#CDD2DB; --hover:rgba(30,35,48,.06);
+  --accent:#3446A8; --accent-soft:#E9ECF9;
+  --ok:#3E9B6A; --danger:#C42B1C; --danger-soft:#FDECEA;
+  --f-ui:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  --f-title:"Segoe UI Variable Display","Segoe UI","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  --f-body:"Segoe UI","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"PingFang SC",serif;
+  --f-code:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+.screen.night {
+  --chrome:#15181E; --paper:#1B1F27; --ink:#D9DCE3; --ink-2:#B3B8C3; --muted:#767E8C;
+  --line:#262B35; --line-strong:#353B47; --hover:rgba(255,255,255,.05);
+  --accent:#D9A55B; --accent-soft:rgba(217,165,91,.13);
+  --ok:#6FBF8B; --danger:#E07A6B; --danger-soft:rgba(224,122,107,.14);
+}
+
+/* ---------------- 舞台 ---------------- */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%}
+body{background:#d4d4d6;font:14px/1.5 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;color:#222}
+button,input,textarea{font:inherit;color:inherit}
+button{background:none;border:0;text-align:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+ul{list-style:none}
+.stage{display:flex;flex-wrap:wrap;gap:34px;justify-content:center;align-items:flex-start;padding:26px 20px 60px}
+
+.phone{flex:none;width:384px;height:808px;border:12px solid #1b1b1b;border-radius:42px;background:#1b1b1b;
+  box-shadow:0 14px 46px rgba(0,0,0,.28);position:sticky;top:26px}
+@media (max-height:880px){.phone{zoom:.88}}
+.screen{position:relative;width:360px;height:784px;border-radius:30px;overflow:hidden;background:var(--paper);color:var(--ink);
+  display:flex;flex-direction:column;font:15px/1.5 var(--f-ui);user-select:none}
+
+/* ---------------- 手机内骨架（= mobile.css） ---------------- */
+.sysbar{flex:none;height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:11px;color:var(--muted)}
+.sysbar .dots{display:flex;gap:3px;align-items:center}
+.sysbar .dots i{width:4px;height:4px;border-radius:50%;background:var(--line-strong)}
+.appwrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+#app{flex:1;min-height:0;display:flex;flex-direction:column}
+.page{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper)}
+.top{flex:none;min-height:54px;display:flex;align-items:center;gap:2px;padding:0 6px 0 4px;border-bottom:1px solid var(--line);background:var(--paper)}
+.top h1{flex:1;min-width:0;font:600 17px/1.25 var(--f-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+.top h1 small{display:block;font:400 11px var(--f-ui);color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.top.pad h1{padding-left:12px}
+.ib{width:42px;height:42px;border-radius:21px;display:grid;place-items:center;flex:none;color:var(--ink)}
+.ib:active{background:var(--hover)}
+.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;position:relative;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.scroll.gray{background:var(--chrome)}
+.sec{font-size:12px;color:var(--muted);padding:14px 16px 6px}
+.grp-t{font-size:12px;color:var(--muted);padding:16px 20px 6px}
+.grp{margin:0 14px;background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.grp .row{border-bottom-color:var(--line)}
+.grp .row:last-child{border-bottom:0}
+
+.row{display:flex;align-items:center;gap:12px;padding:9px 16px;min-height:58px;border-bottom:1px solid var(--line);width:100%}
+.row:active{background:var(--hover)}
+.row.tall{align-items:flex-start}
+.row .ic{width:38px;height:38px;border-radius:10px;background:var(--chrome);display:grid;place-items:center;flex:none;color:var(--ink-2)}
+.row .ic.accent{background:var(--accent-soft);color:var(--accent)}
+.row .main{flex:1;min-width:0}
+.row .name{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.row .v{margin-left:auto;color:var(--muted);font-size:13px;display:flex;align-items:center;gap:4px;white-space:nowrap;flex:none}
+.row.link{color:var(--accent);font-weight:600}
+.row.dgr{color:var(--danger);justify-content:center;font-weight:600}
+.badge{font-size:10px;border:1px solid var(--line-strong);border-radius:4px;padding:0 4px;color:var(--muted);margin-left:6px;vertical-align:2px;font-weight:400}
+.badge.ok{color:var(--ok);border-color:var(--ok)}
+.badge.warn{color:#B35C1E;border-color:#E8C79E;background:#FFF6EA}
+.badge.bad{color:var(--danger);border-color:var(--danger);background:var(--danger-soft)}
+.screen.night .badge.warn{background:rgba(179,92,30,.18);border-color:rgba(179,92,30,.5);color:#E0A46A}
+.hero{margin:14px 14px 4px;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;gap:12px;align-items:center}
+.hero .logo{width:46px;height:46px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 20px var(--f-title);flex:none}
+.hero .name{font:600 16px var(--f-title)}
+.hero .name span{font:400 12px var(--f-ui);color:var(--muted);margin-left:6px}
+.hero .sub{font-size:12px;color:var(--muted);margin-top:1px}
+.search-box{display:flex;align-items:center;gap:8px;height:40px;margin:10px 14px 4px;padding:0 12px;border:1.5px solid var(--line-strong);border-radius:20px;color:var(--muted);background:var(--paper)}
+.search-box input{flex:1;min-width:0;border:0;outline:0;background:none;height:38px;color:var(--ink);user-select:text}
+.chips{display:flex;gap:7px;overflow-x:auto;padding:10px 14px 4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line-strong);border-radius:15px;padding:3px 12px;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--paper);font-weight:600}
+.empty{padding:56px 30px;text-align:center;color:var(--muted);font-size:13px}
+
+/* 开关 / 勾选 */
+.sw{flex:none;width:44px;height:26px;border-radius:13px;background:var(--line-strong);position:relative;transition:background .16s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .16s}
+.sw.on{background:var(--accent)}
+.sw.on::after{transform:translateX(18px)}
+.ck{flex:none;width:22px;height:22px;border-radius:6px;border:1.6px solid var(--line-strong);display:grid;place-items:center;color:transparent;background:var(--paper)}
+.ck.on{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* 分段 / 按钮 / 底部操作条 */
+.seg{display:flex;border:1.5px solid var(--line-strong);border-radius:9px;overflow:hidden}
+.seg button{flex:1;height:34px;font-size:13px;border-left:1px solid var(--line);color:var(--ink-2)}
+.seg button:first-child{border-left:0}
+.seg button.on{background:var(--accent);color:#fff;font-weight:600;border-color:var(--accent)}
+.btn{height:42px;padding:0 18px;border-radius:21px;border:1.5px solid var(--ink);font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.accent{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btn.text{border-color:transparent;color:var(--accent)}
+.btn:disabled{opacity:.4}
+.btn.block{display:flex;width:100%}
+.btn.sm{height:31px;padding:0 12px;font-size:12.5px;border-width:1px;border-radius:16px}
+.bar{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper)}
+.bar .grow{flex:1;min-width:0;font-size:12px;color:var(--muted)}
+.bar .grow b{display:block;font:600 13px var(--f-ui);color:var(--ink)}
+.sh-foot .grow{flex:1;min-width:0;font-size:11.5px;color:var(--muted)}
+.sh-foot .grow b{display:block;font:600 13px var(--f-ui);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 底部标签栏 */
+.m-tabs{flex:none;display:flex;height:60px;border-top:1px solid var(--line);background:var(--paper)}
+.m-tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--muted)}
+.m-tabs button.on{color:var(--accent);font-weight:600}
+.m-tabs button.on svg{stroke-width:2.2}
+
+/* ---------------- 浮层 ---------------- */
+/* 遮罩不做淡入：截图/低帧率设备上更稳，浮层自身有滑入动画就够了 */
+.scrim{position:absolute;inset:0;background:rgba(12,14,20,.42);opacity:0;pointer-events:none;z-index:20}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet-wrap{position:absolute;left:0;right:0;bottom:0;z-index:21;display:flex;flex-direction:column;justify-content:flex-end;max-height:100%;pointer-events:none}
+.sheet{pointer-events:auto;background:var(--paper);border-radius:18px 18px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.22);
+  display:flex;flex-direction:column;max-height:74%;transform:translateY(100%);transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.sheet.on{transform:translateY(0)}
+.sheet .sh-top{flex:none;display:flex;align-items:center;gap:8px;padding:10px 8px 6px 16px;border-bottom:1px solid var(--line)}
+.sheet .sh-top h2{flex:1;font:600 16px var(--f-title)}
+.sheet .sh-top small{color:var(--muted);font-weight:400;font-size:12px;margin-left:6px}
+.sheet .sh-body{flex:1;min-height:0;overflow-y:auto;padding:6px 0 8px;scrollbar-width:none}
+.sheet .sh-body::-webkit-scrollbar{display:none}
+.sheet .sh-foot{flex:none;padding:10px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper);border-radius:0 0 0 0}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line-strong);margin:6px auto 0}
+.fieldset{padding:8px 16px 4px}
+.fieldset label{display:block;font-size:12px;color:var(--muted);margin:8px 0 5px}
+.box{border:1.5px solid var(--line-strong);border-radius:10px;background:var(--paper)}
+.box input{width:100%;height:42px;border:0;outline:0;padding:0 12px;background:none;color:var(--ink);user-select:text}
+.box textarea{width:100%;height:150px;border:0;outline:0;padding:10px 12px;background:none;color:var(--ink);resize:none;font:12px/1.6 var(--f-code);user-select:text}
+.hint{font-size:12px;color:var(--muted);padding:0 16px}
+.hint b{color:var(--ink-2);font-weight:600}
+.mono{font-family:var(--f-code);font-size:12px}
+.prog{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:5px 0 2px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
+.tags{display:flex;gap:6px;flex-wrap:wrap;padding:6px 16px 2px}
+.tag{font-size:11px;border-radius:5px;padding:1px 7px;background:var(--chrome);color:var(--ink-2);border:1px solid var(--line)}
+.tag.ok{color:var(--ok);border-color:var(--ok);background:transparent}
+.tag.bad{color:var(--danger);border-color:var(--danger);background:var(--danger-soft)}
+.tag.new{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+
+/* 阅读页（只为演示换源入口） */
+.reader{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--paper)}
+.reader .doc{flex:1;min-height:0;overflow-y:auto;padding:14px 22px 30px;font:17px/1.85 var(--f-body);color:var(--ink);scrollbar-width:none}
+.reader .doc::-webkit-scrollbar{display:none}
+.reader .doc h2{font:600 20px/1.4 var(--f-title);margin:4px 0 2px}
+.reader .doc .meta{font-size:12px;color:var(--muted);margin-bottom:14px}
+.reader .doc p{margin:.55em 0;text-indent:2em}
+.reader .rtools{flex:none;display:flex;align-items:center;justify-content:space-around;height:56px;border-top:1px solid var(--line)}
+.reader .rtools button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--ink-2);padding:0 10px;height:52px;justify-content:center;border-radius:10px}
+.reader .rtools button:active{background:var(--hover)}
+.srcchip{margin:0 22px 10px;display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:11.5px;color:var(--ink-2);
+  border:1px solid var(--line-strong);border-radius:12px;padding:2px 10px;background:var(--chrome)}
+.srcchip b{color:var(--accent);font-weight:600}
+
+/* 扫码取景框 */
+.qrbox{position:relative;margin:12px 60px 6px;aspect-ratio:1;border-radius:14px;background:var(--chrome);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center}
+.qrbox .frame{width:72%;height:72%;border:2px solid var(--accent);border-radius:10px;opacity:.5}
+.qrbox .line{position:absolute;left:10%;right:10%;height:2px;background:var(--accent);box-shadow:0 0 10px var(--accent);animation:scan 1.5s ease-in-out infinite}
+@keyframes scan{0%{top:16%}50%{top:82%}100%{top:16%}}
+@media (prefers-reduced-motion:reduce){.qrbox .line{animation:none;top:50%}}
+
+/* 测试日志 */
+.log{margin:6px 16px 10px;background:var(--chrome);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:11.5px/1.75 var(--f-code);color:var(--ink-2);max-height:230px;overflow:auto}
+.log div{white-space:pre-wrap;word-break:break-all}
+.log .ok{color:var(--ok)}
+.log .bad{color:var(--danger)}
+.log .dim{color:var(--muted)}
+
+/* 候选源（换源） */
+.cand{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);width:100%;animation:pop .18s ease-out}
+@keyframes pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.cand.on{background:var(--accent-soft)}
+.cand .main{flex:1;min-width:0}
+.cand .name{font-size:14.5px;display:flex;align-items:center;gap:6px}
+.cand .sub{font-size:12px;color:var(--muted);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cand .right{flex:none;text-align:right;font-size:11.5px;color:var(--muted)}
+.cand .right b{display:block;font:600 12.5px var(--f-ui);color:var(--ink-2)}
+
+/* toast */
+.m-toast{position:absolute;left:50%;bottom:76px;transform:translate(-50%,10px);z-index:40;max-width:82%;
+  background:rgba(22,25,32,.94);color:#fff;font-size:12.5px;line-height:1.45;padding:8px 14px;border-radius:10px;
+  opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;text-align:center}
+.m-toast.on{opacity:1;transform:translate(-50%,0)}
+.screen.night .m-toast{background:rgba(238,240,246,.95);color:#1B1F27}
+
+/* 新导入高亮 */
+.row.flash{animation:flash 1.1s ease-out}
+@keyframes flash{0%{background:var(--accent-soft)}100%{background:transparent}}
+
+/* ---------------- 右侧说明面板 ---------------- */
+.panel{flex:none;width:330px;background:#fff;border-radius:14px;padding:18px 18px 22px;box-shadow:0 6px 22px rgba(0,0,0,.10);margin-top:8px}
+.panel h2{font:600 15px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif;margin-bottom:4px}
+.panel .p-sub{font-size:12px;color:#6b7280;margin-bottom:14px}
+.panel h3{font-size:11.5px;letter-spacing:.04em;color:#8b8f98;margin:16px 0 7px;text-transform:uppercase}
+.panel .jump{display:flex;flex-direction:column;gap:6px}
+.panel .jump button{display:flex;align-items:center;gap:8px;border:1px solid #e3e4e8;border-radius:9px;padding:8px 10px;font-size:12.5px;color:#2b303b;background:#fafafb}
+.panel .jump button:hover{border-color:#c7cad2;background:#f4f5f7}
+.panel .jump button i{flex:none;width:18px;height:18px;border-radius:50%;background:#e9ecf9;color:#3446A8;font-style:normal;font-size:10.5px;font-weight:700;display:grid;place-items:center}
+.panel .jump button.on{background:#eef1fb;border-color:#3446A8}
+.panel ul.notes{margin:0 0 0 2px;font-size:12px;color:#4b515c;line-height:1.75}
+.panel ul.notes li{margin-bottom:3px;padding-left:12px;position:relative}
+.panel ul.notes li::before{content:"·";position:absolute;left:0;color:#9aa0ab}
+.panel .row2{display:flex;gap:8px;margin-top:10px}
+.panel .row2 button{flex:1;border:1px solid #e3e4e8;border-radius:8px;height:32px;font-size:12px;background:#fff;color:#2b303b}
+.panel .row2 button:hover{background:#f4f5f7}
+.panel .badge2{display:inline-block;font-size:10px;padding:0 5px;border-radius:4px;background:#f3f4f7;color:#6b7280;border:1px solid #e3e4e8;margin-left:6px;vertical-align:1px}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="phone">
+    <div class="screen" id="screen">
+      <div class="sysbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i></span></div>
+      <div class="appwrap">
+        <div id="app"></div>
+      </div>
+      <div class="scrim" id="scrim"></div>
+      <div class="sheet-wrap" id="sheetHost"></div>
+      <div class="m-toast" id="toast"></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <h2>添加书源 · 可交互原型<span class="badge2">spark</span></h2>
+    <div class="p-sub">照 <code>src/styles/tokens.css</code> + <code>mobile.css</code> 的令牌和类名做的，交互全部本地模拟，不发网络请求。</div>
+
+    <h3>场景（点这里跳）</h3>
+    <div class="jump" id="jump"></div>
+
+    <h3>这版原型要验证的事</h3>
+    <ul class="notes">
+      <li>「我的」里加一个二级页入口，和书架 / AI 模型同一层级</li>
+      <li>导入只有一条链路：文本 · 链接 · 二维码 · 文件 → 同一个预览页</li>
+      <li>预览页三态：新增 / 可更新 / 已存在，默认只勾前两种</li>
+      <li>覆盖前能选择保留原名称、原分组、原启用状态</li>
+      <li>书源详情能「测试搜索」，直接看到规则命中情况</li>
+      <li>换源读的是历史搜索结果缓存，不是每次实时全量搜</li>
+    </ul>
+
+    <div class="row2">
+      <button id="themeBtn">切到夜读主题</button>
+      <button id="resetBtn">重置原型</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  /* ============================================================
+     图标
+     ============================================================ */
+  const P = {
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    chev: '<path d="M9 5l7 7-7 7"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    link: '<path d="M10 14a4 4 0 015.7 0l2.3-2.3a4.5 4.5 0 10-6.4-6.4L10 7"/><path d="M14 10a4 4 0 01-5.7 0L6 12.3a4.5 4.5 0 106.4 6.4L14 17"/>',
+    qr: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/><path d="M8 8h2v2H8zM14 8h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z"/>',
+    file: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/>',
+    paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
+    folder: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+    book: '<path d="M4 5a2 2 0 012-2h11v18H6a2 2 0 01-2-2z"/><path d="M8 7h6M8 11h6"/>',
+    spark: '<path d="M12 3l1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/>',
+    me: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
+    trash: '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/>',
+    play: '<path d="M8 5l11 7-11 7z"/>',
+    refresh: '<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+    list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    arrow: '<path d="M5 12h13M13 6l6 6-6 6"/>'
+  };
+  const ic = (n, s = 20) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor"
+    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${P[n] || ""}</svg>`;
+
+  /* ============================================================
+     模拟数据（字段照 Legado book_sources 表，方便后面直接落真表）
+     ============================================================ */
+  const DAY = 86400000;
+  const D = (s) => Date.parse(s + "T00:00:00+08:00");
+  const fmt = (ms) => {
+    const d = new Date(ms), p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+
+  const SEED = [
+    {
+      url: "https://www.jingxiao.example", name: "精校书源", group: "精校", type: 0,
+      enabled: true, lastUpdate: D("2026-01-12"), respond: 820, weight: 12, tags: ["登录"],
+      rules: {
+        searchUrl: "https://www.jingxiao.example/search?q={{key}}&page={{page}}",
+        search: { bookList: "class.book-list@li", name: "class.title@text", author: "class.author@text", bookUrl: "tag.a@href" },
+        info: { name: "class.book-name@text", intro: "class.intro@text", tocUrl: "" },
+        toc: { chapterList: "id.list@dd", chapterName: "tag.a@text", chapterUrl: "tag.a@href", nextTocUrl: "class.next@href" },
+        content: { content: "id.content@html", nextContentUrl: "class.next@href" }
+      }
+    },
+    {
+      url: "https://www.xinghe.example", name: "星河书库", group: "自用", type: 0,
+      enabled: true, lastUpdate: D("2025-11-03"), respond: 1340, weight: 6, tags: [],
+      rules: { searchUrl: "https://www.xinghe.example/s?k={{key}}", search: { bookList: "class.result@div" }, toc: { chapterList: "id.chapters@a" }, content: { content: "id.txt@html" } }
+    },
+    {
+      url: "https://www.tingshu.example", name: "听书阁", group: "听书", type: 1,
+      enabled: true, lastUpdate: D("2026-02-20"), respond: 640, weight: 3, tags: ["音频"],
+      rules: { searchUrl: "https://www.tingshu.example/api/search?title={{key}}", search: { bookList: "$.data.list" }, toc: { chapterList: "$.data.chapters" }, content: { content: "$.data.url" } }
+    },
+    {
+      url: "https://www.moxiang.example", name: "墨香阁", group: "自用", type: 0,
+      enabled: false, lastUpdate: D("2025-08-19"), respond: 2210, weight: 0, tags: ["搜索正文失效"],
+      rules: { searchUrl: "https://www.moxiang.example/search?q={{key}}" }
+    },
+    {
+      url: "https://www.wanjuan.example", name: "万卷楼", group: "", type: 0,
+      enabled: true, lastUpdate: D("2026-03-01"), respond: 980, weight: 4, tags: [],
+      rules: { searchUrl: "https://www.wanjuan.example/api/search", search: { bookList: "$.books" }, toc: { chapterList: "$.chapters" }, content: { content: "$.content" } }
+    },
+    {
+      url: "https://www.yunhai.example", name: "云海书屋", group: "精校", type: 0,
+      enabled: true, lastUpdate: D("2026-01-30"), respond: 1120, weight: 5, tags: ["目录分页"],
+      rules: { searchUrl: "https://www.yunhai.example/search?kw={{key}}", toc: { chapterList: "class.chapter@li", nextTocUrl: "class.next-page@href" } }
+    }
+  ];
+
+  /* 粘贴/下载/扫码/文件四种来源共用这一份示例 JSON —— 三个源正好覆盖「新增 / 更新 / 已存在」 */
+  const SAMPLE = JSON.stringify([
+    {
+      bookSourceUrl: "https://www.biquge.example",
+      bookSourceName: "笔趣阁（社区版）",
+      bookSourceGroup: "自用",
+      bookSourceType: 0,
+      enabled: true,
+      lastUpdateTime: D("2026-03-18"),
+      searchUrl: "https://www.biquge.example/search.php?q={{key}}",
+      ruleSearch: { bookList: "class.result-item@div", name: "class.title@text", author: "class.author@text", bookUrl: "tag.a@href" },
+      ruleToc: { chapterList: "id.chapterlist@dd", chapterName: "tag.a@text", chapterUrl: "tag.a@href" },
+      ruleContent: { content: "id.content@html" }
+    },
+    {
+      bookSourceUrl: "https://www.jingxiao.example",
+      bookSourceName: "精校书源（2026-03 更新）",
+      bookSourceGroup: "精校",
+      bookSourceType: 0,
+      enabled: true,
+      lastUpdateTime: D("2026-03-20"),
+      searchUrl: "https://www.jingxiao.example/search?q={{key}}&page={{page}}",
+      ruleSearch: { bookList: "class.book-list@li", name: "class.title@text", author: "class.author@text" },
+      ruleToc: { chapterList: "id.list@dd", chapterName: "tag.a@text", chapterUrl: "tag.a@href" },
+      ruleContent: { content: "id.content@html" }
+    },
+    {
+      bookSourceUrl: "https://www.wanjuan.example",
+      bookSourceName: "万卷楼",
+      bookSourceGroup: "",
+      bookSourceType: 0,
+      enabled: true,
+      lastUpdateTime: D("2026-03-01"),
+      searchUrl: "https://www.wanjuan.example/api/search",
+      ruleSearch: { bookList: "$.books" },
+      ruleToc: { chapterList: "$.chapters" },
+      ruleContent: { content: "$.content" }
+    }
+  ], null, 2);
+
+  /* 换源候选：demo 用的假搜索结果 */
+  const CANDS = [
+    { name: "精校书源", latest: "第 312 章 大结局（下）", align: "[128] 第 128 章 两个字", words: "3,240 字", ms: 1180, tag: "" },
+    { name: "笔趣阁（社区版）", latest: "第 315 章 番外·初见", align: "[128] 第128章 两个字", words: "3,180 字", ms: 960, tag: "" },
+    { name: "星河书库", latest: "第 310 章 落幕", align: "[127] 第一百二十七章 落幕", words: "2,910 字", ms: 1620, tag: "" },
+    { name: "云海书屋", latest: "第 312 章 大结局（下）", align: "—", words: "", ms: 2480, tag: "正文缺失" },
+    { name: "万卷楼", latest: "第 305 章 旧事", align: "[125] 第125章 旧事", words: "3,020 字", ms: 2210, tag: "" }
+  ];
+
+  /* ============================================================
+     状态
+     ============================================================ */
+  const blank = () => ({
+    theme: "light",
+    screen: "me",         // me | sources | preview | detail | reader
+    sheet: null,          // add | paste | url | qr | file | test | change | del
+    sources: SEED.map((s) => ({ ...s })),
+    q: "",
+    group: "全部",
+    parsed: [],           // { url, name, group, lastUpdate, type, raw, state, checked }
+    importGroup: "",
+    groupMode: "none",    // none | append | replace
+    keep: { name: false, group: false, enable: false },
+    detail: null,         // url
+    flash: [],
+    // 测试搜索
+    test: { running: false, logs: [], done: false, count: 0 },
+    // 换源
+    change: { running: false, done: 0, total: 12, list: [], picked: null, book: "夜的命名术", chapter: "第 128 章 两个字", source: "精校书源" },
+    // 自动更新 / 隔离区
+    auto: {
+      freq: "day",              // off | day | 3day | week
+      wifiOnly: true,
+      autoApply: true,
+      autoDisable: true,
+      autoDelete: false,
+      running: false,
+      progress: 0,
+      logs: [],
+      done: false,
+      last: { at: D("2026-03-22"), checked: 12, updated: 2, added: 1, failed: 1 },
+      subs: [
+        { id: "s1", name: "社区书源合集", url: "https://raw.example.com/booksource/all.json", lastCheck: D("2026-03-22"), count: 18, enabled: true, fails: 0 },
+        { id: "s2", name: "备用合集 · GitHub raw", url: "https://raw.githubusercontent.com/example/sources/main/bookSource.json", lastCheck: D("2026-03-20"), count: 9, enabled: true, fails: 0 },
+        { id: "s3", name: "某人的自用合集", url: "https://pan.example.com/d/8f3a", lastCheck: 0, count: 0, enabled: false, fails: 2 }
+      ]
+    },
+    quarantine: [
+      { url: "https://www.jiushu.example", name: "旧书香", reason: "正文为空", streak: 3, at: D("2026-03-05") }
+    ],
+    // 输入框临时值（不参与重绘）
+    tmp: { paste: "", url: "", keyword: "夜的命名术", fileName: "", subUrl: "" }
+  });
+  let S = blank();
+  let timers = [];
+  const later = (ms, fn) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
+  const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const $ = (sel) => document.querySelector(sel);
+  const app = $("#app"), sheetHost = $("#sheetHost"), toastEl = $("#toast"), scrim = $("#scrim"), screenEl = $("#screen");
+
+  let toastTimer = 0;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("on"), Math.min(4200, 1600 + String(msg).length * 55));
+  }
+
+  const byUrl = (url) => S.sources.find((s) => s.url === url);
+  const groups = () => {
+    const set = new Set(S.sources.map((s) => s.group || "未分组"));
+    return ["全部", ...[...set].sort((a, b) => a.localeCompare(b, "zh"))];
+  };
+  const enabledCount = () => S.sources.filter((s) => s.enabled).length;
+  const stateCount = (st) => S.parsed.filter((p) => p.state === st).length;
+  const checkedCount = () => S.parsed.filter((p) => p.checked).length;
+
+  /* ============================================================
+     解析：真解析 JSON，按 bookSourceUrl 与库比对
+     ============================================================ */
+  function parsePayload(text) {
+    const s = String(text || "").trim();
+    if (!s) return { items: [], error: "内容为空" };
+    let data;
+    try { data = JSON.parse(s); } catch { return { items: [], error: "不是合法的 JSON" }; }
+    const list = Array.isArray(data) ? data : (Array.isArray(data?.sourceUrls) ? [] : [data]);
+    if (!list.length) return { items: [], error: "JSON 里没有书源（.sourceUrls 清单需要在真机上再下载一次）" };
+    if (!list[list.length - 1]?.bookSourceUrl) return { items: [], error: "不是书源：缺少 bookSourceUrl" };
+
+    const items = list.map((r) => {
+      const url = String(r.bookSourceUrl || "");
+      const old = byUrl(url);
+      const nextT = Number(r.lastUpdateTime || 0);
+      const state = !old ? "new" : (old.lastUpdate < nextT ? "update" : "same");
+      return {
+        url,
+        name: String(r.bookSourceName || old?.name || url),
+        group: String(r.bookSourceGroup ?? old?.group ?? ""),
+        type: Number(r.bookSourceType ?? old?.type ?? 0),
+        lastUpdate: nextT,
+        old: old ? { ...old } : null,
+        state,
+        checked: state !== "same",
+        raw: r
+      };
+    });
+    return { items, error: "" };
+  }
+
+  /* ============================================================
+     渲染：我的
+     ============================================================ */
+  function screenMe() {
+    const list = S.sources;
+    return `
+    <div class="page">
+      <div class="top pad"><h1>我的</h1></div>
+      <div class="scroll gray">
+        <div class="hero">
+          <span class="logo">S</span>
+          <div>
+            <div class="name">Spark<span>1.3.0</span></div>
+            <div class="sub">当前笔记库 我的知识库</div>
+          </div>
+        </div>
+
+        <div class="grp-t">笔记库</div>
+        <div class="grp">
+          <button class="row"><span class="ic">${ic("folder")}</span>
+            <span class="main"><div class="name">我的知识库<span class="badge">当前</span></div>
+            <div class="sub">biji/notes · 上次同步 2 分钟前 · 128 篇笔记</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+          <button class="row link"><span class="ic">${ic("plus")}</span>
+            <span class="main"><div class="name">添加笔记库</div></span></button>
+        </div>
+
+        <div class="grp-t">阅读与助手</div>
+        <div class="grp">
+          <button class="row" data-act="noop"><span class="ic">${ic("book")}</span>
+            <span class="main"><div class="name">书架</div></span>
+            <span class="v">我的知识库 ${ic("chev", 16)}</span></button>
+
+          <button class="row" data-act="go-sources">
+            <span class="ic accent">${ic("link")}</span>
+            <span class="main"><div class="name">书源<span class="badge">${list.length} 个</span></div>
+              <div class="sub">导入 / 管理在线书源</div></span>
+            <span class="v">${enabledCount()}/${list.length} ${ic("chev", 16)}</span></button>
+
+          <button class="row" data-act="noop"><span class="ic">${ic("spark")}</span>
+            <span class="main"><div class="name">AI 模型</div></span>
+            <span class="v">2 个 ${ic("chev", 16)}</span></button>
+          <button class="row" data-act="noop"><span class="ic">${ic("gear")}</span>
+            <span class="main"><div class="name">阅读设置</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+        </div>
+
+        <div class="grp" style="margin-top:14px;margin-bottom:24px">
+          <button class="row" data-act="noop"><span class="ic">${ic("list")}</span>
+            <span class="main"><div class="name">关于与同步规则</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+        </div>
+      </div>
+      ${tabs("me")}
+    </div>`;
+  }
+
+  function tabs(on) {
+    const items = [["files", "文件", "folder"], ["shelf", "书架", "book"], ["assistant", "助手", "spark"], ["me", "我的", "me"]];
+    return `<nav class="m-tabs">${items.map(([k, label, icon]) =>
+      `<button class="${k === on ? "on" : ""}" data-act="tab" data-k="${k}">${ic(icon, 21)}${label}</button>`).join("")}</nav>`;
+  }
+
+  /* ============================================================
+     渲染：书源管理
+     ============================================================ */
+  function screenSources() {
+    const q = S.q.trim().toLowerCase();
+    const rows = S.sources.filter((s) => {
+      if (S.group !== "全部" && (s.group || "未分组") !== S.group) return false;
+      if (!q) return true;
+      return (s.name + s.url + (s.group || "")).toLowerCase().includes(q);
+    });
+    const list = rows.map((s) => {
+      const bad = (s.tags || []).some((t) => t.includes("失效"));
+      return `<button class="row ${S.flash.includes(s.url) ? "flash" : ""}" data-act="open-source" data-url="${esc(s.url)}">
+        <span class="main">
+          <div class="name">${esc(s.name)}
+            ${s.type === 1 ? '<span class="badge">音频</span>' : ""}
+            ${bad ? '<span class="badge bad">失效</span>' : ""}
+            ${(s.tags || []).includes("登录") ? '<span class="badge warn">需登录</span>' : ""}
+          </div>
+          <div class="sub">${esc(s.url.replace(/^https?:\/\//, ""))}${s.group ? " · " + esc(s.group) : ""}</div>
+        </span>
+        <span class="sw ${s.enabled ? "on" : ""}" data-act="toggle" data-url="${esc(s.url)}" role="switch" aria-checked="${s.enabled}"></span>
+        ${ic("chev", 16)}
+      </button>`;
+    }).join("");
+
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>书源<small>${S.sources.length} 个 · 已启用 ${enabledCount()} 个${S.sources.length - enabledCount() ? " · 停用 " + (S.sources.length - enabledCount()) : ""}</small></h1>
+        <button class="ib" data-act="refresh-all" title="校验全部">${ic("refresh", 20)}</button>
+        <button class="ib" data-act="open-add" title="添加书源">${ic("plus", 22)}</button>
+      </div>
+
+      <div class="scroll">
+        <div class="search-box">
+          ${ic("search", 18)}
+          <input id="qInput" placeholder="搜索名称 / 地址 / 分组" value="${esc(S.q)}">
+          ${S.q ? `<button class="ib" style="width:28px;height:28px" data-act="clear-q">${ic("close", 15)}</button>` : ""}
+        </div>
+
+        <div class="chips">
+          ${groups().map((g) => `<button class="chip ${S.group === g ? "on" : ""}" data-act="group" data-g="${esc(g)}">${esc(g)}${
+            g === "全部" ? ` ${S.sources.length}` : ` ${S.sources.filter((s) => (s.group || "未分组") === g).length}`}</button>`).join("")}
+        </div>
+
+        <div class="grp" style="margin-top:10px">
+          ${list || `<div class="empty">没有匹配的书源<br>换个关键词，或点右上角「+」导入</div>`}
+        </div>
+
+        <div class="grp" style="margin-top:14px">
+          <button class="row link" data-act="open-add"><span class="ic">${ic("plus")}</span>
+            <span class="main"><div class="name">导入书源</div>
+              <div class="sub" style="color:var(--muted)">文本 · 链接 · 二维码 · 文件</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+          <button class="row" data-act="check-all"><span class="ic">${ic("refresh")}</span>
+            <span class="main"><div class="name">校验全部书源</div>
+              <div class="sub">按关键词搜一次 + 拉一章正文，失败打「失效」标签</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+          <button class="row" data-act="open-auto"><span class="ic">${ic("spark")}</span>
+            <span class="main"><div class="name">订阅与自动更新</div>
+              <div class="sub">${freqLabel(S.auto.freq)} · ${S.auto.subs.filter((s) => s.enabled).length} 个订阅 · ${
+                S.auto.last.at ? "上次 " + fmt(S.auto.last.at) : "还没跑过"}</div></span>
+            <span class="v">${S.quarantine.length ? `<span class="badge bad">隔离 ${S.quarantine.length}</span>` : ""}${ic("chev", 16)}</span></button>
+        </div>
+
+        <div class="hint" style="padding:12px 20px 26px">
+          支持 <b>Legado / 阅读 3.x</b> 书源 JSON，可直接导入社区书源；导入后即可用于「搜索」与「换源」。
+        </div>
+      </div>
+      ${tabs("me")}
+    </div>`;
+  }
+
+  /* ============================================================
+     渲染：导入预览
+     ============================================================ */
+  function screenPreview() {
+    const n = checkedCount();
+    const rows = S.parsed.map((p, i) => {
+      const badge = p.state === "new" ? '<span class="badge new">新增</span>'
+        : p.state === "update" ? '<span class="badge ok">可更新</span>'
+        : '<span class="badge">已存在</span>';
+      const timeLine = p.state === "update" && p.old
+        ? `<div class="sub">源文件更新 ${fmt(p.old.lastUpdate)} → <b style="color:var(--ok)">${fmt(p.lastUpdate)}</b></div>`
+        : `<div class="sub">${p.lastUpdate ? "源文件时间 " + fmt(p.lastUpdate) : "源文件未标注时间"}</div>`;
+      return `<div class="row ${p.state === "same" ? "" : ""}" data-act="pick" data-i="${i}">
+        <span class="ck ${p.checked ? "on" : ""}">${ic("check", 15)}</span>
+        <span class="main">
+          <div class="name">${esc(p.name)}${badge}</div>
+          <div class="sub mono">${esc(p.url.replace(/^https?:\/\//, ""))}</div>
+          ${timeLine}
+        </span>
+      </div>`;
+    }).join("");
+
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>导入预览<small>解析到 ${S.parsed.length} 个书源</small></h1>
+        <button class="ib" data-act="close-preview">${ic("close", 20)}</button>
+      </div>
+
+      <div class="scroll">
+        <div class="tags">
+          <span class="tag new">新增 ${stateCount("new")}</span>
+          <span class="tag ok">可更新 ${stateCount("update")}</span>
+          <span class="tag">已存在 ${stateCount("same")}</span>
+        </div>
+        <div class="chips">
+          <button class="chip" data-act="sel-all">全选</button>
+          <button class="chip" data-act="sel-invert">反选</button>
+          <button class="chip" data-act="sel-diff">只选新增与更新</button>
+        </div>
+
+        <div class="grp" style="margin-top:8px">${rows}</div>
+
+        <div class="sec">分组</div>
+        <div class="fieldset">
+          <div class="box"><input id="groupInput" placeholder="留空则不修改分组" value="${esc(S.importGroup)}"></div>
+          <div style="margin-top:8px">
+            <div class="seg">
+              <button class="${S.groupMode === "none" ? "on" : ""}" data-act="gmode" data-m="none">不修改</button>
+              <button class="${S.groupMode === "append" ? "on" : ""}" data-act="gmode" data-m="append">追加</button>
+              <button class="${S.groupMode === "replace" ? "on" : ""}" data-act="gmode" data-m="replace">覆盖</button>
+            </div>
+          </div>
+          <div class="hint" style="padding:6px 2px 0">追加：保留原分组再加一个；覆盖：只留新分组。都按英文逗号存，和 Legado 一致。</div>
+        </div>
+
+        <div class="sec">覆盖已有书源时</div>
+        <div class="grp">
+          <div class="row"><span class="main"><div class="name">保留原名称</div>
+            <div class="sub">社区更新常改名字，勾上就不会变</div></span>
+            <span class="sw ${S.keep.name ? "on" : ""}" data-act="keep" data-k="name"></span></div>
+          <div class="row"><span class="main"><div class="name">保留原分组</div>
+            <div class="sub">避免更新后书源跑出「自用」</div></span>
+            <span class="sw ${S.keep.group ? "on" : ""}" data-act="keep" data-k="group"></span></div>
+          <div class="row"><span class="main"><div class="name">保留启用状态</div>
+            <div class="sub">你手动停用的源，更新后不会被重新打开</div></span>
+            <span class="sw ${S.keep.enable ? "on" : ""}" data-act="keep" data-k="enable"></span></div>
+        </div>
+
+        <div class="hint" style="padding:12px 20px 24px">排序序号（customOrder）永远保留本地值，不会被导入覆盖。</div>
+      </div>
+
+      <div class="bar">
+        <div class="grow"><b>已选 ${n} 个</b>新增 ${stateCount("new")} · 更新 ${stateCount("update")}</div>
+        <button class="btn accent ${n ? "" : ""}" ${n ? "" : "disabled"} data-act="do-import">导入 ${n} 个</button>
+      </div>
+    </div>`;
+  }
+
+  /* ============================================================
+     渲染：书源详情
+     ============================================================ */
+  function screenDetail() {
+    const s = byUrl(S.detail) || S.sources[0];
+    if (!s) return screenSources();
+    const ruleRow = (title, sub, key) => `
+      <button class="row" data-act="toggle-rule" data-k="${key}">
+        <span class="ic">${ic("list")}</span>
+        <span class="main"><div class="name">${title}</div><div class="sub">${esc(sub)}</div></span>
+        <span class="v">${S.openRule === key ? "收起" : "展开"}</span>
+      </button>
+      ${S.openRule === key ? `<div class="log" style="margin:2px 14px 10px">${ruleLines(s, key)}</div>` : ""}`;
+
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>${esc(s.name)}<small>${esc(s.url.replace(/^https?:\/\//, ""))}</small></h1>
+        <button class="ib" data-act="open-test" data-url="${esc(s.url)}">${ic("play", 18)}</button>
+      </div>
+
+      <div class="scroll">
+        <div class="grp" style="margin-top:12px">
+          <div class="row">
+            <span class="ic accent">${ic(s.type === 1 ? "spark" : "link")}</span>
+            <span class="main"><div class="name">启用这个书源</div>
+              <div class="sub">停用后不参与搜索与换源，书架上已有的书仍可读</div></span>
+            <span class="sw ${s.enabled ? "on" : ""}" data-act="toggle" data-url="${esc(s.url)}"></span>
+          </div>
+          <div class="row"><span class="main"><div class="name">书源类型</div></span>
+            <span class="v">${{ 0: "文本", 1: "音频", 2: "图片", 3: "文件" }[s.type] || "文本"}</span></div>
+          <div class="row"><span class="main"><div class="name">分组</div></span>
+            <span class="v">${esc(s.group || "未分组")}</span></div>
+          <div class="row"><span class="main"><div class="name">源文件更新时间</div></span>
+            <span class="v">${s.lastUpdate ? fmt(s.lastUpdate) : "未标注"}</span></div>
+          <div class="row"><span class="main"><div class="name">平均响应</div>
+            <div class="sub">${s.respond} ms · 权重 ${s.weight}</div></span>
+            <span class="v">${(s.tags || []).filter((t) => t.includes("失效")).length ? '<span class="badge bad">失效</span>' : '<span class="badge ok">正常</span>'}</span></div>
+        </div>
+
+        <div class="sec">规则</div>
+        <div class="grp">
+          ${ruleRow("搜索", s.rules?.searchUrl || "未设置 searchUrl", "search")}
+          ${ruleRow("详情", s.rules?.info ? "bookInfo 已配置" : "继承搜索结果", "info")}
+          ${ruleRow("目录", s.rules?.toc ? "chapterList 已配置" : "未配置", "toc")}
+          ${ruleRow("正文", s.rules?.content ? "content 已配置" : "未配置", "content")}
+        </div>
+
+        <div class="sec">操作</div>
+        <div class="grp" style="margin-bottom:24px">
+          <button class="row" data-act="open-test" data-url="${esc(s.url)}">
+            <span class="ic">${ic("play")}</span>
+            <span class="main"><div class="name">测试搜索</div>
+              <div class="sub">用关键词跑一遍，看到请求步骤与命中条数</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+          <button class="row" data-act="refetch" data-url="${esc(s.url)}">
+            <span class="ic">${ic("refresh")}</span>
+            <span class="main"><div class="name">重新拉取该源</div>
+              <div class="sub">从 bookSourceUrl 重新下载并更新这个源</div></span>
+            <span class="v">${ic("chev", 16)}</span></button>
+          <button class="row dgr" data-act="ask-del" data-url="${esc(s.url)}">${ic("trash", 18)} 删除书源</button>
+        </div>
+      </div>
+      ${tabs("me")}
+    </div>`;
+  }
+
+  function ruleLines(s, key) {
+    const L = [];
+    if (key === "search") {
+      L.push(`<div><span class="dim">searchUrl</span>  ${esc(s.rules?.searchUrl || "—")}</div>`);
+      const r = s.rules?.search || {};
+      Object.keys(r).forEach((k) => L.push(`<div><span class="dim">ruleSearch.${k}</span>  ${esc(r[k])}</div>`));
+      if (!Object.keys(r).length) L.push('<div class="dim">未配置 ruleSearch</div>');
+    }
+    if (key === "info") {
+      const r = s.rules?.info || {};
+      L.push('<div><span class="dim">init</span>  （先访问详情页，再解析下面几项）</div>');
+      Object.keys(r).forEach((k) => L.push(`<div><span class="dim">ruleBookInfo.${k}</span>  ${esc(r[k])}</div>`));
+      if (!Object.keys(r).length) L.push('<div class="dim">未配置：直接用搜索结果里的书名/作者</div>');
+    }
+    if (key === "toc") {
+      const r = s.rules?.toc || {};
+      Object.keys(r).forEach((k) => L.push(`<div><span class="dim">ruleToc.${k}</span>  ${esc(r[k])}</div>`));
+      if (!Object.keys(r).length) L.push('<div class="dim">未配置 chapterList，无法建立目录</div>');
+    }
+    if (key === "content") {
+      const r = s.rules?.content || {};
+      Object.keys(r).forEach((k) => L.push(`<div><span class="dim">ruleContent.${k}</span>  ${esc(r[k])}</div>`));
+      if (!Object.keys(r).length) L.push('<div class="dim">未配置 content</div>');
+    }
+    return L.join("");
+  }
+
+  /* ============================================================
+     渲染：阅读页（只为演示「换源」入口）
+     ============================================================ */
+  function screenReader() {
+    const c = S.change;
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>${esc(c.book)}<small>${esc(c.chapter)} · 共 312 章</small></h1>
+        <button class="ib" data-act="noop">${ic("list", 20)}</button>
+      </div>
+      <div class="reader">
+        <div class="srcchip">当前源 <b>${esc(c.source)}</b> · 点击下方「换源」可比对</div>
+        <div class="doc">
+          <h2>${esc(c.chapter)}</h2>
+          <div class="meta">夜的命名术 · 会说话的肘子</div>
+          <p>雨停了。林寻把外套的拉链往上提了一格，站在便利店门口没有动。玻璃门里的灯管坏了一根，一亮一灭，把货架上的影子晃得有些碎。</p>
+          <p>“你还是打算去？”身后有人问。</p>
+          <p>他没有回头，只是把手里那杯还温着的豆浆换到另一只手，慢慢地说：“去。总得有人去看看那扇门后面是什么。”</p>
+          <p>风从街口拐进来，卷起积水里的一点光。远处高架上的车灯连成一条线，像一条正在流动的河。林寻忽然想起很多年前的一个晚上，也是这样的天气，也是这样的灯。</p>
+          <p>那天他还不叫这个名字。</p>
+        </div>
+        <div class="rtools">
+          <button data-act="noop">${ic("list", 20)}目录</button>
+          <button data-act="open-change">${ic("refresh", 20)}换源</button>
+          <button data-act="noop">${ic("gear", 20)}设置</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /* ============================================================
+     渲染：订阅与自动更新
+     ============================================================ */
+  const FREQS = [["off", "关闭"], ["day", "每天"], ["3day", "每 3 天"], ["week", "每周"]];
+  function freqLabel(k) { return (FREQS.find((f) => f[0] === k) || FREQS[1])[1]; }
+
+  function screenAuto() {
+    const a = S.auto;
+    const subRows = a.subs.map((s) => `
+      <div class="row">
+        <span class="ic ${s.enabled ? "accent" : ""}">${ic("link")}</span>
+        <span class="main">
+          <div class="name">${esc(s.name)}${s.fails ? `<span class="badge bad">失败 ${s.fails}</span>` : ""}</div>
+          <div class="sub mono">${esc(s.url)}</div>
+          <div class="sub">${s.count ? s.count + " 个书源" : "还没成功拉取过"}${s.lastCheck ? " · " + fmt(s.lastCheck) : ""}</div>
+        </span>
+        <span class="sw ${s.enabled ? "on" : ""}" data-act="toggle-sub" data-id="${s.id}"></span>
+      </div>`).join("");
+
+    const logTail = a.logs.slice(-3).map((l) => `<div class="${l.k || ""}">${esc(l.t)}</div>`).join("");
+
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>订阅与自动更新<small>${a.running ? "正在检查…" : (a.last.at ? "上次运行 " + fmt(a.last.at) : "还没运行过")}</small></h1>
+        <button class="ib" data-act="run-check" ${a.running ? "disabled" : ""}>${ic("refresh", 20)}</button>
+      </div>
+
+      <div class="scroll">
+        ${a.running || a.done ? `
+        <div class="grp" style="margin-top:12px">
+          <div class="row tall" style="display:block">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+              <span>${a.running ? "正在检查书源" : "上次检查完成"}</span><span class="mono">${a.progress}%</span>
+            </div>
+            <div class="prog"><i style="width:${a.progress}%"></i></div>
+            <div class="log" style="margin:8px 0 0">${logTail || '<div class="dim">准备中…</div>'}</div>
+          </div>
+        </div>` : ""}
+
+        <div class="sec">订阅源</div>
+        <div class="grp">${subRows}
+          <button class="row link" data-act="open-sub-add"><span class="ic">${ic("plus")}</span>
+            <span class="main"><div class="name">添加订阅</div>
+              <div class="sub" style="color:var(--muted)">填一个返回书源 JSON 的地址（支持 sourceUrls 清单）</div></span></button>
+        </div>
+        <div class="hint" style="padding:8px 20px 0">订阅是「自己去网上找」最可靠的一层：地址由社区维护，App 只负责下载与校验。</div>
+
+        <div class="sec">自动更新</div>
+        <div class="grp">
+          <button class="row" data-act="cycle-freq">
+            <span class="ic">${ic("gear")}</span>
+            <span class="main"><div class="name">检查频率</div>
+              <div class="sub">${a.freq === "off" ? "不会自动检查，只能手动刷新" : "到期后下次打开 App 时后台检查"}</div></span>
+            <span class="v">${freqLabel(a.freq)} ${ic("chev", 16)}</span></button>
+          <div class="row"><span class="main"><div class="name">只在 Wi-Fi 下更新</div>
+            <div class="sub">一次检查大约几十个请求，别用流量</div></span>
+            <span class="sw ${a.wifiOnly ? "on" : ""}" data-act="auto-flag" data-k="wifiOnly"></span></div>
+          <div class="row"><span class="main"><div class="name">自动应用「可更新」</div>
+            <div class="sub">保留原名称、原分组、原启用状态；排序号不动</div></span>
+            <span class="sw ${a.autoApply ? "on" : ""}" data-act="auto-flag" data-k="autoApply"></span></div>
+          <div class="row"><span class="main"><div class="name">自动停用失效书源</div>
+            <div class="sub">只停用并移入隔离区，书架上的书不受影响</div></span>
+            <span class="sw ${a.autoDisable ? "on" : ""}" data-act="auto-flag" data-k="autoDisable"></span></div>
+          <div class="row"><span class="main"><div class="name">隔离 30 天后自动删除</div>
+            <div class="sub">默认关闭：删了就要重新找回来</div></span>
+            <span class="sw ${a.autoDelete ? "on" : ""}" data-act="auto-flag" data-k="autoDelete"></span></div>
+        </div>
+
+        <div class="sec">失效判定</div>
+        <div class="grp">
+          <div class="row"><span class="main"><div class="name">搜索命中 0 条</div>
+            <div class="sub">关键词搜不到任何结果，或 <code class="mono">checkKeyWord</code> 不匹配</div></span>
+            <span class="v">连续 2 次</span></div>
+          <div class="row"><span class="main"><div class="name">目录为空 / 正文为空</div>
+            <div class="sub">能搜到书但拿不到章节或拿不到字</div></span>
+            <span class="v">连续 2 次</span></div>
+          <div class="row"><span class="main"><div class="name">响应超时</div>
+            <div class="sub">单源 60s 未返回，或连续失败 5 次</div></span>
+            <span class="v">连续 5 次</span></div>
+        </div>
+
+        <div class="sec">治理</div>
+        <div class="grp" style="margin-bottom:24px">
+          <button class="row" data-act="open-quarantine">
+            <span class="ic">${ic("trash")}</span>
+            <span class="main"><div class="name">失效隔离区</div>
+              <div class="sub">停用但不删除，可随时恢复</div></span>
+            <span class="v">${S.quarantine.length} 个 ${ic("chev", 16)}</span></button>
+        </div>
+
+        <div class="hint" style="padding:0 20px 26px">
+          更新过程只做「下载 → 比对 → 列表页/目录/正文三步校验」，不会自动改你手写的规则；
+          规则需要修时，在书源详情里点「测试搜索」，失败会给出修复建议。
+        </div>
+      </div>
+      ${tabs("me")}
+    </div>`;
+  }
+
+  function screenQuarantine() {
+    const rows = S.quarantine.map((q) => `
+      <div class="row tall">
+        <span class="ic">${ic("trash")}</span>
+        <span class="main">
+          <div class="name">${esc(q.name)}</div>
+          <div class="sub">${esc(q.reason)} · 连续 ${q.streak} 次</div>
+          <div class="sub">隔离于 ${fmt(q.at)}</div>
+        </span>
+        <span style="display:flex;flex-direction:column;gap:6px">
+          <button class="btn sm" data-act="restore-q" data-url="${esc(q.url)}">恢复</button>
+          <button class="btn sm" style="color:var(--danger);border-color:var(--danger)" data-act="del-q" data-url="${esc(q.url)}">删除</button>
+        </span>
+      </div>`).join("");
+
+    return `
+    <div class="page">
+      <div class="top">
+        <button class="ib" data-act="back">${ic("back", 22)}</button>
+        <h1>失效隔离区<small>${S.quarantine.length} 个 · 停用不删除</small></h1>
+      </div>
+      <div class="scroll">
+        <div class="grp" style="margin-top:12px">
+          ${rows || `<div class="empty">隔离区是空的<br>校验失败的源会先落到这里</div>`}
+        </div>
+        <div class="hint" style="padding:14px 20px 26px">
+          为什么先隔离不直接删：站点临时抽风、被限流、改版都会让源「看起来失效」，
+          直接删掉会让你下次还得重新找。隔离 = 停用 + 从搜索/换源里排除；
+          ${S.auto.autoDelete ? "<b>已开启 30 天自动清理</b>。" : "<b>当前不会自动删除</b>，只有你手动删。"}
+        </div>
+      </div>
+      ${tabs("me")}
+    </div>`;
+  }
+
+  /* ============================================================
+     浮层
+     ============================================================ */
+  function sheetShell(title, sub, body, foot, extra = "") {
+    return `<div class="sheet on" id="sheet">
+      <div class="grab"></div>
+      <div class="sh-top">
+        <h2>${title}${sub ? `<small>${sub}</small>` : ""}</h2>
+        <button class="ib" data-act="close-sheet">${ic("close", 20)}</button>
+      </div>
+      <div class="sh-body">${body}</div>
+      ${foot ? `<div class="sh-foot">${foot}</div>` : ""}
+      ${extra}
+    </div>`;
+  }
+
+  function sheetAdd() {
+    const item = (act, icon, name, sub) => `
+      <button class="row" data-act="${act}">
+        <span class="ic accent">${ic(icon)}</span>
+        <span class="main"><div class="name">${name}</div><div class="sub">${sub}</div></span>
+        <span class="v">${ic("chev", 16)}</span></button>`;
+    return sheetShell("添加书源", "", `
+      <div class="grp" style="margin-top:8px">
+        ${item("add-paste", "paste", "粘贴文本", "JSON、分享链接、二维码里的文本都能识别")}
+        ${item("add-url", "link", "从链接导入", "填 http(s) 地址，自动下载并解析")}
+        ${item("add-qr", "qr", "扫码导入", "扫别人分享的书源二维码")}
+        ${item("add-file", "file", "选择文件", ".json 文件，支持 Legado / 阅读 3.x 格式")}
+      </div>
+      <div class="hint" style="padding:12px 20px 18px">
+        四条入口最后都进同一个预览页：先解析、再和已有书源比对，确认后才写库。
+      </div>`);
+  }
+
+  function sheetPaste() {
+    return sheetShell("粘贴文本", "", `
+      <div class="fieldset">
+        <div class="box"><textarea id="pasteArea" placeholder="把书源 JSON、分享链接或二维码内容粘到这里">${esc(S.tmp.paste)}</textarea></div>
+        <div class="hint" style="padding:8px 0 0" id="pasteHint">已识别 <b>0</b> 个书源</div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn sm" data-act="fill-sample">填入示例</button>
+          <button class="btn sm" data-act="paste-clip">从剪贴板粘贴</button>
+        </div>
+      </div>`,
+      `<button class="btn accent block" data-act="parse-paste" id="parseBtn" disabled>解析并预览</button>`);
+  }
+
+  function sheetUrl() {
+    return sheetShell("从链接导入", "", `
+      <div class="fieldset">
+        <label>书源地址</label>
+        <div class="box"><input id="urlInput" inputmode="url" placeholder="https://…/bookSource.json" value="${esc(S.tmp.url)}"></div>
+        <div class="hint" style="padding:8px 0 0">地址里带 <b>fail</b> 可以看失败态。</div>
+        <div class="hint" style="padding:4px 0 0" id="urlHint"></div>
+      </div>`,
+      `<div style="display:flex;gap:10px">
+        <button class="btn block" data-act="close-sheet">取消</button>
+        <button class="btn accent block" data-act="fetch-url" id="fetchBtn">下载并解析</button>
+      </div>`);
+  }
+
+  function sheetQr() {
+    return sheetShell("扫码导入", "", `
+      <div class="qrbox"><div class="frame"></div><div class="line"></div></div>
+      <div class="hint" style="text-align:center;padding:10px 30px 4px" id="qrHint">把二维码放进框里，识别后自动解析</div>`,
+      `<button class="btn block" data-act="simulate-qr">模拟识别成功</button>`);
+  }
+
+  function sheetFile() {
+    return sheetShell("选择文件", "", `
+      <div class="grp" style="margin-top:8px">
+        <button class="row" data-act="simulate-file">
+          <span class="ic">${ic("folder")}</span>
+          <span class="main"><div class="name">${S.tmp.fileName ? esc(S.tmp.fileName) : "从手机里选一个 .json"}</div>
+            <div class="sub">${S.tmp.fileName ? "12.4 KB · 3 个书源" : "支持 Legado / 阅读 3.x 导出文件"}</div></span>
+          <span class="v">${S.tmp.fileName ? ic("check", 18) : ic("chev", 16)}</span></button>
+      </div>
+      <div class="hint" style="padding:12px 20px 18px">也能从「文件」页长按 .json 直接选择「用 Spark 打开」。</div>`,
+      `<button class="btn accent block" data-act="parse-file" ${S.tmp.fileName ? "" : "disabled"}>解析并预览</button>`);
+  }
+
+  function sheetTest() {
+    const t = S.test;
+    const s = byUrl(t.url) || S.sources[0];
+    return sheetShell("测试搜索", s ? s.name : "", `
+      <div class="fieldset">
+        <label>关键词</label>
+        <div style="display:flex;gap:8px">
+          <div class="box" style="flex:1"><input id="kwInput" value="${esc(S.tmp.keyword)}"></div>
+          <button class="btn" style="flex:none;padding:0 16px" data-act="run-test" ${t.running ? "disabled" : ""}>${t.running ? "运行中…" : "开始"}</button>
+        </div>
+        <div class="hint" style="padding:6px 0 0">关键词里带 <b>fail</b> 可以看规则未命中的失败态。</div>
+      </div>
+      <div class="log" id="logBox">${t.logs.length
+        ? t.logs.map((l) => `<div class="${l.k || ""}">${esc(l.t)}</div>`).join("")
+        : '<div class="dim">点「开始」跑一遍：构造 URL → 请求 → 应用 ruleSearch → 抽取字段</div>'}</div>
+      ${t.done ? `<div class="hint" style="padding:0 20px 14px">${
+        t.ok ? `<b style="color:var(--ok)">通过</b>：命中 ${t.count} 条，书名/作者/详情页链接都取到了。`
+             : `<b style="color:var(--danger)">未通过</b>：列表规则没命中，先检查 ruleSearch.bookList。`}</div>` : ""}`,
+      t.done ? `<button class="btn accent block" data-act="close-sheet">完成</button>` : "");
+  }
+
+  function sheetChange() {
+    const c = S.change;
+    const pct = Math.round((c.done / c.total) * 100);
+    const rows = c.list.map((x, i) => `
+      <button class="cand ${c.picked === i ? "on" : ""}" data-act="pick-cand" data-i="${i}">
+        <span class="main">
+          <div class="name">${esc(x.name)}
+            ${x.tag ? `<span class="badge bad">${esc(x.tag)}</span>` : ""}
+            ${c.picked === i ? '<span class="badge new">已选</span>' : ""}</div>
+          <div class="sub">最新 ${esc(x.latest)}</div>
+          <div class="sub">${x.align && x.align !== "—" ? `对齐 ${esc(x.align)}` : "无法对齐，按比例定位"}${x.words ? " · " + esc(x.words) : ""}</div>
+        </span>
+        <span class="right"><b>${(x.ms / 1000).toFixed(1)}s</b></span>
+      </button>`).join("");
+
+    return sheetShell(`换源`, c.book, `
+      <div class="fieldset" style="padding-bottom:2px">
+        <div class="hint" style="padding:0;display:flex;justify-content:space-between">
+          <span>${c.running ? `正在搜索 ${c.done}/${c.total} 个源` : `搜索完成 · 命中 ${c.list.length} 个可用源`}</span>
+          <span class="mono">${pct}%</span>
+        </div>
+        <div class="prog"><i style="width:${pct}%"></i></div>
+      </div>
+      <div style="margin-top:4px">${rows || `<div class="empty" style="padding:34px 30px">正在并发搜索…</div>`}</div>
+      <div class="hint" style="padding:10px 20px 14px">
+        只搜「启用中」的源，最多 9 个并发；候选来自历史搜索结果缓存，命中后可以不重复搜。
+      </div>`,
+      `<div style="display:flex;gap:10px;align-items:center">
+        <div class="grow" style="min-width:0"><b>${c.picked === null ? "选一个源" : "换到「" + esc(c.list[c.picked].name) + "」"}</b>
+          对齐到 ${esc(c.chapter)}</div>
+        <button class="btn accent" style="flex:none" ${c.picked === null ? "disabled" : ""} data-act="do-change">确认换源</button>
+      </div>`);
+  }
+
+  function sheetDel() {
+    const s = byUrl(S.detail);
+    return sheetShell("删除书源", s ? s.name : "", `
+      <div class="hint" style="padding:16px 20px 6px">删除后这本书会失去来源，书架上的书仍保留，但不能再更新。</div>
+      <div class="hint" style="padding:0 20px 18px">原型里真的会删，方便你看空列表状态。</div>`,
+      `<div style="display:flex;gap:10px">
+        <button class="btn block" data-act="close-sheet">取消</button>
+        <button class="btn block" style="background:var(--danger);border-color:var(--danger);color:#fff" data-act="do-del">删除</button>
+      </div>`);
+  }
+
+  function sheetSubAdd() {
+    return sheetShell("添加订阅", "", `
+      <div class="fieldset">
+        <label>订阅地址</label>
+        <div class="box"><input id="subUrlInput" inputmode="url" placeholder="https://…/bookSource.json 或 /all.json" value="${esc(S.tmp.subUrl)}"></div>
+        <div class="hint" style="padding:8px 0 0">
+          支持两种内容：<b>书源数组</b>，或 <code class="mono">{"sourceUrls":[…]}</code> 清单（会再逐个下载）。
+        </div>
+        <div class="hint" style="padding:6px 0 0"><b>可靠性</b>：社区长期维护的 raw 地址最稳，网盘分享链接会过期。</div>
+        <div class="hint" style="padding:4px 0 0"><b>校验</b>：下载后只做比对，是否应用由上面的开关决定。</div>
+      </div>`,
+      `<div style="display:flex;gap:10px">
+        <button class="btn block" data-act="close-sheet">取消</button>
+        <button class="btn accent block" data-act="save-sub">保存</button>
+      </div>`);
+  }
+
+  const SHEETS = { add: sheetAdd, paste: sheetPaste, url: sheetUrl, qr: sheetQr, file: sheetFile, test: sheetTest, change: sheetChange, del: sheetDel, subAdd: sheetSubAdd };
+
+  /* ============================================================
+     主渲染
+     ============================================================ */
+  function render() {
+    screenEl.classList.toggle("night", S.theme === "night");
+
+    const scroller = app.querySelector(".scroll");
+    const keepTop = scroller ? scroller.scrollTop : 0;
+
+    let html = "";
+    if (S.screen === "me") html = screenMe();
+    else if (S.screen === "sources") html = screenSources();
+    else if (S.screen === "preview") html = screenPreview();
+    else if (S.screen === "detail") html = screenDetail();
+    else if (S.screen === "reader") html = screenReader();
+    else if (S.screen === "auto") html = screenAuto();
+    else if (S.screen === "quarantine") html = screenQuarantine();
+    app.innerHTML = html;
+
+    const sc2 = app.querySelector(".scroll");
+    if (sc2) sc2.scrollTop = keepTop;
+
+    renderSheet();
+    syncJump();
+    bindSheetInputs();
+  }
+
+  function renderSheet() {
+    const fn = S.sheet && SHEETS[S.sheet];
+    if (!fn) {
+      sheetHost.innerHTML = "";
+      scrim.classList.remove("on");
+      return;
+    }
+    if (sheetHost.dataset.kind === S.sheet && sheetHost.querySelector(".sheet.on")) {
+      // 已经渲染过同一个浮层：只刷新内容（避免输入框失焦在下面的 refreshSheet 里处理）
+      return;
+    }
+    sheetHost.dataset.kind = S.sheet;
+    sheetHost.innerHTML = fn();
+    scrim.classList.add("on");
+  }
+
+  /** 浮层内部局部刷新（不重建 DOM，保住输入焦点） */
+  function refreshSheet() {
+    const fn = S.sheet && SHEETS[S.sheet];
+    if (!fn) return;
+    const box = sheetHost.querySelector(".sh-body");
+    const log = sheetHost.querySelector("#logBox");
+    if (!box) return;
+    // 只刷新会变的部分：换源列表/进度、测试日志
+    if (S.sheet === "change") {
+      box.innerHTML = sheetChangeBody();
+      const foot = sheetHost.querySelector(".sh-foot");
+      if (foot) foot.innerHTML = sheetChangeFoot();
+    } else if (S.sheet === "test") {
+      if (log) {
+        log.innerHTML = S.test.logs.map((l) => `<div class="${l.k || ""}">${esc(l.t)}</div>`).join("");
+        log.scrollTop = log.scrollHeight;
+      }
+    }
+  }
+
+  function sheetChangeBody() {
+    const c = S.change;
+    const pct = Math.round((c.done / c.total) * 100);
+    const rows = c.list.map((x, i) => `
+      <button class="cand ${c.picked === i ? "on" : ""}" data-act="pick-cand" data-i="${i}">
+        <span class="main">
+          <div class="name">${esc(x.name)}
+            ${x.tag ? `<span class="badge bad">${esc(x.tag)}</span>` : ""}
+            ${c.picked === i ? '<span class="badge new">已选</span>' : ""}</div>
+          <div class="sub">最新 ${esc(x.latest)}</div>
+          <div class="sub">${x.align && x.align !== "—" ? `对齐 ${esc(x.align)}` : "无法对齐，按比例定位"}${x.words ? " · " + esc(x.words) : ""}</div>
+        </span>
+        <span class="right"><b>${(x.ms / 1000).toFixed(1)}s</b></span>
+      </button>`).join("");
+    return `
+      <div class="fieldset" style="padding-bottom:2px">
+        <div class="hint" style="padding:0;display:flex;justify-content:space-between">
+          <span>${c.running ? `正在搜索 ${c.done}/${c.total} 个源` : `搜索完成 · 命中 ${c.list.length} 个可用源`}</span>
+          <span class="mono">${pct}%</span>
+        </div>
+        <div class="prog"><i style="width:${pct}%"></i></div>
+      </div>
+      <div style="margin-top:4px">${rows || `<div class="empty" style="padding:34px 30px">正在并发搜索…</div>`}</div>
+      <div class="hint" style="padding:10px 20px 14px">
+        只搜「启用中」的源，最多 9 个并发；候选来自历史搜索结果缓存，命中后可以不重复搜。
+      </div>`;
+  }
+
+  function sheetChangeFoot() {
+    const c = S.change;
+    return `<div style="display:flex;gap:10px;align-items:center">
+      <div class="grow" style="min-width:0"><b>${c.picked === null ? "选一个源" : "换到「" + esc(c.list[c.picked].name) + "」"}</b>
+        对齐到 ${esc(c.chapter)}</div>
+      <button class="btn accent" style="flex:none" ${c.picked === null ? "disabled" : ""} data-act="do-change">确认换源</button>
+    </div>`;
+  }
+
+  /* ============================================================
+     动作
+     ============================================================ */
+  function openPreview(items) {
+    if (!items.length) return;
+    S.parsed = items;
+    S.sheet = null;
+    S.screen = "preview";
+    sheetHost.innerHTML = "";
+    sheetHost.dataset.kind = "";
+    scrim.classList.remove("on");
+    render();
+  }
+
+  function openSheet(kind) {
+    clearTimers();
+    S.sheet = kind;
+    sheetHost.dataset.kind = "";
+    if (kind === "change") {
+      S.change = { ...S.change, running: true, done: 0, list: [], picked: null };
+    }
+    if (kind === "test") {
+      S.test = { running: false, logs: [], done: false, count: 0, url: S.detail || (S.sources[0] && S.sources[0].url) };
+    }
+    render();
+    bindSheetInputs();
+
+    if (kind === "qr") {
+      later(1500, () => { const h = $("#qrHint"); if (h) h.innerHTML = "识别成功，正在解析…"; });
+      later(2100, () => {
+        const r = parsePayload(SAMPLE);
+        if (r.error) { toast(r.error); return; }
+        toast(`识别到 ${r.items.length} 个书源`);
+        openPreview(r.items);
+      });
+    }
+    if (kind === "change") startChange();
+  }
+
+  function closeSheet() {
+    clearTimers();
+    S.sheet = null;
+    scrim.classList.remove("on");
+    const sheet = sheetHost.querySelector(".sheet");
+    if (sheet) {
+      sheet.classList.remove("on");
+      later(200, () => { sheetHost.innerHTML = ""; sheetHost.dataset.kind = ""; });
+    } else {
+      sheetHost.innerHTML = "";
+      sheetHost.dataset.kind = "";
+    }
+  }
+
+  function startChange() {
+    const c = S.change;
+    c.running = true;
+    c.done = 0;
+    c.list = [];
+    c.picked = null;
+    refreshSheet();
+    let i = 0;
+    const tick = () => {
+      if (!S.sheet || S.sheet !== "change") return;
+      c.done = Math.min(c.total, c.done + 1 + Math.round(Math.random()));
+      if (i < CANDS.length && c.done >= 1 + i * 2) {
+        const cd = CANDS[i++];
+        if (!cd.tag) c.list.push(cd);   // 失效源不进列表，但进度照走
+      }
+      refreshSheet();
+      if (c.done < c.total) later(220, tick);
+      else { c.running = false; refreshSheet(); }
+    };
+    later(320, tick);
+  }
+
+  /** 同一个节点只绑一次，避免 render 反复调用造成重复监听 */
+  function once(node, handler) {
+    if (!node || node.dataset.bound) return;
+    node.dataset.bound = "1";
+    node.addEventListener("input", handler);
+  }
+
+  function bindSheetInputs() {
+    const paste = $("#pasteArea");
+    once(paste, () => {
+      S.tmp.paste = paste.value;
+      const r = parsePayload(paste.value);
+      const hint = $("#pasteHint");
+      const btn = $("#parseBtn");
+      const n = r.items.length;
+      if (hint) hint.innerHTML = r.error
+        ? `<b style="color:var(--danger)">${esc(r.error)}</b>`
+        : `已识别 <b>${n}</b> 个书源（新增 ${r.items.filter((x) => x.state === "new").length} · 更新 ${r.items.filter((x) => x.state === "update").length} · 已存在 ${r.items.filter((x) => x.state === "same").length}）`;
+      if (btn) btn.disabled = n === 0;
+    });
+
+    const url = $("#urlInput");
+    once(url, () => { S.tmp.url = url.value; });
+
+    const kw = $("#kwInput");
+    once(kw, () => { S.tmp.keyword = kw.value; });
+
+    const gi = $("#groupInput");
+    once(gi, () => { S.importGroup = gi.value; });
+
+    const su = $("#subUrlInput");
+    once(su, () => { S.tmp.subUrl = su.value; });
+
+    const q = $("#qInput");
+    once(q, () => {
+      S.q = q.value;
+      const at = q.selectionStart;
+      render();
+      const el = $("#qInput");
+      if (el) { el.focus(); el.setSelectionRange(at, at); }
+    });
+  }
+
+  function rerenderSheet() {
+    sheetHost.dataset.kind = "";
+    renderSheet();
+    bindSheetInputs();
+  }
+
+  function runTest() {
+    const t = S.test;
+    if (t.running) return;
+    const s = byUrl(t.url) || S.sources[0];
+    const kw = (S.tmp.keyword || "").trim();
+    const willFail = kw.toLowerCase().includes("fail");
+    t.running = true;
+    t.done = false;
+    t.logs = [];
+    t.count = 0;
+    const push = (text, k = "") => { t.logs.push({ t: text, k }); refreshSheet(); };
+    push(`# 测试搜索 · ${s.name}`);
+    push(`> 构造 URL（模板变量 key=${kw} page=1）`);
+    push(`GET ${(s.rules?.searchUrl || s.url).replace("{{key}}", encodeURIComponent(kw))}`, "dim");
+    later(240, () => push("> 应用请求头：UA / Referer（来自书源 header）"));
+    later(560, () => push(willFail ? "← 200  8.2 KB  480 ms" : "← 200  48.6 KB  620 ms", willFail ? "" : "ok"));
+    later(860, () => push(`> 执行 ruleSearch.bookList = ${s.rules?.search?.bookList || "未配置"}`));
+    later(1120, () => {
+      if (willFail) {
+        push("← 列表命中 0 个节点", "bad");
+        push("! 常见原因：规则写错 / 站点改版 / 需要登录 / 被反爬", "bad");
+        t.running = false; t.done = true; t.ok = false;
+        rerenderSheet();
+        return;
+      }
+      t.count = 12;
+      push("← 列表命中 12 个节点", "ok");
+    });
+    later(1360, () => {
+      if (willFail) return;
+      push("> 抽取字段 name=class.title@text author=class.author@text bookUrl=tag.a@href");
+      push('  → "夜的命名术" / "会说话的肘子" / /book/1024');
+      push('  → "夜的命名术·番外" / "会说话的肘子" / /book/1088');
+    });
+    later(1620, () => {
+      if (willFail) return;
+      push("← 可展示结果 12 条（抓前 3 条做对比）", "ok");
+      push("# 通过：可用于搜索与换源", "ok");
+      t.running = false; t.done = true; t.ok = true;
+      rerenderSheet();
+    });
+  }
+
+  /* ============================================================
+     自动更新流水线（演示）
+     ============================================================ */
+  const AUTO_STEPS = [
+    ["读取 2 个启用的订阅源", 8],
+    ["下载「社区书源合集」→ 18 个书源（其中 3 个本地没有）", 22],
+    ["下载「备用合集」→ 9 个书源，规则指纹与本地一致", 34],
+    ["与本地 6 个源比对：2 个规则有变化，1 个仅更新时间变化", 46],
+    ["校验 6 个候选：搜索「夜的命名术」→ 目录 → 正文首章", 64],
+    ["「墨香阁」连续第 3 次搜索命中 0 条 → 移入隔离区", 76, "bad"],
+    ["应用更新：精校书源、笔趣阁（保留原名称与分组）", 90, "ok"],
+    ["完成：检查 12 个 · 更新 2 个 · 新增 1 个 · 隔离 1 个", 100, "ok"]
+  ];
+
+  function startAutoCheck() {
+    const a = S.auto;
+    if (a.running) return;
+    a.running = true;
+    a.done = false;
+    a.progress = 0;
+    a.logs = [];
+    render();
+    AUTO_STEPS.forEach(([t, p, k], i) => {
+      later(430 * (i + 1), () => {
+        a.progress = p;
+        a.logs.push({ t, k: k || "" });
+        if (p === 100) finishAutoCheck();
+        render();
+      });
+    });
+  }
+
+  function finishAutoCheck() {
+    const a = S.auto;
+    a.running = false;
+    a.done = true;
+    a.last = { at: Date.now(), checked: 12, updated: 2, added: 1, failed: 1 };
+    a.subs.forEach((s) => { if (s.enabled) { s.lastCheck = Date.now(); s.count = s.count || 12; } });
+
+    // 应用「可更新」：精校书源换规则、时间刷新（名称/分组不动）
+    const jx = byUrl("https://www.jingxiao.example");
+    if (jx) { jx.lastUpdate = D("2026-03-20"); jx.respond = 760; }
+
+    // 新增：订阅里本地没有的源
+    if (!byUrl("https://www.biquge.example")) {
+      S.sources.push({
+        url: "https://www.biquge.example", name: "笔趣阁（订阅导入）", group: "自用", type: 0,
+        enabled: true, lastUpdate: D("2026-03-18"), respond: 900, weight: 2, tags: [],
+        rules: { searchUrl: "https://www.biquge.example/search.php?q={{key}}" }
+      });
+      S.flash.push("https://www.biquge.example");
+    }
+
+    // 失效 → 隔离（不删除）
+    const mx = byUrl("https://www.moxiang.example");
+    if (mx && a.autoDisable) {
+      S.sources = S.sources.filter((s) => s.url !== mx.url);
+      S.quarantine.unshift({ url: mx.url, name: mx.name, reason: "搜索命中 0 条", streak: 3, at: Date.now() });
+    }
+
+    later(1000, () => { S.flash = []; render(); });
+    toast("自动更新完成：检查 12 · 更新 2 · 新增 1 · 隔离 1");
+  }
+
+  /* ============================================================
+     事件
+     ============================================================ */
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.dataset.act;
+    const url = el.dataset.url;
+
+    switch (act) {
+      case "noop":
+        toast("原型里这个入口先不接");
+        return;
+
+      case "tab":
+        toast(el.dataset.k === "me" ? "已经在「我的」" : "原型只做了「我的 → 书源」这条线");
+        return;
+
+      case "go-sources":
+        S.screen = "sources"; S.sheet = null; render(); bindSheetInputs(); return;
+
+      case "back":
+        if (S.screen === "preview") { S.screen = "sources"; S.parsed = []; }
+        else if (S.screen === "detail") { S.screen = "sources"; S.detail = null; }
+        else if (S.screen === "reader") { S.screen = "sources"; }
+        else if (S.screen === "quarantine") { S.screen = "auto"; }
+        else if (S.screen === "auto") { S.screen = "sources"; S.auto.done = false; }
+        else if (S.screen === "sources") { S.screen = "me"; }
+        render(); return;
+
+      case "open-add":
+        openSheet("add"); return;
+
+      case "close-sheet":
+        closeSheet(); return;
+
+      case "add-paste": S.tmp.paste = ""; openSheet("paste"); return;
+      case "add-url": openSheet("url"); return;
+      case "add-qr": openSheet("qr"); return;
+      case "add-file": openSheet("file"); return;
+
+      case "fill-sample": {
+        const a = $("#pasteArea");
+        if (a) {
+          a.value = SAMPLE;
+          S.tmp.paste = SAMPLE;
+          a.dispatchEvent(new Event("input"));
+        }
+        return;
+      }
+      case "paste-clip": {
+        const a = $("#pasteArea");
+        if (a) { a.value = SAMPLE; S.tmp.paste = SAMPLE; a.dispatchEvent(new Event("input")); }
+        toast("已从剪贴板读取（原型用示例代替）");
+        return;
+      }
+      case "parse-paste": {
+        const r = parsePayload(S.tmp.paste);
+        if (r.error) { toast(r.error); return; }
+        toast(`解析到 ${r.items.length} 个书源`);
+        openPreview(r.items);
+        return;
+      }
+
+      case "fetch-url": {
+        const btn = $("#fetchBtn");
+        const hint = $("#urlHint");
+        const u = (S.tmp.url || "").trim();
+        if (!/^https?:\/\//i.test(u)) { toast("请填 http(s) 开头的地址"); return; }
+        if (btn) { btn.disabled = true; btn.textContent = "下载中…"; }
+        if (hint) hint.textContent = "正在建设连接…";
+        later(420, () => { if (hint) hint.textContent = "已收到响应，正在解析 JSON…"; });
+        later(900, () => {
+          if (u.toLowerCase().includes("fail")) {
+            if (btn) { btn.disabled = false; btn.textContent = "下载并解析"; }
+            if (hint) hint.innerHTML = '<b style="color:var(--danger)">下载失败：404 Not Found</b>';
+            toast("下载失败：404 Not Found");
+            return;
+          }
+          const r = parsePayload(SAMPLE);
+          if (r.error) { toast(r.error); return; }
+          toast(`下载完成，解析到 ${r.items.length} 个书源`);
+          openPreview(r.items);
+        });
+        return;
+      }
+
+      case "simulate-qr": {
+        const r = parsePayload(SAMPLE);
+        toast(`识别到 ${r.items.length} 个书源`);
+        openPreview(r.items);
+        return;
+      }
+      case "simulate-file": {
+        S.tmp.fileName = "bookSource-2026-03.json";
+        S.sheet = null;
+        sheetHost.dataset.kind = "";
+        render();
+        openSheet("file");
+        return;
+      }
+      case "parse-file": {
+        const r = parsePayload(SAMPLE);
+        if (r.error) { toast(r.error); return; }
+        toast(`解析到 ${r.items.length} 个书源`);
+        openPreview(r.items);
+        return;
+      }
+
+      case "group":
+        S.group = el.dataset.g; render(); bindSheetInputs(); return;
+      case "clear-q":
+        S.q = ""; render(); return;
+
+      case "pick": {
+        const i = Number(el.dataset.i);
+        S.parsed[i].checked = !S.parsed[i].checked;
+        render(); return;
+      }
+      case "sel-all": S.parsed.forEach((p) => (p.checked = true)); render(); return;
+      case "sel-invert": S.parsed.forEach((p) => (p.checked = !p.checked)); render(); return;
+      case "sel-diff": S.parsed.forEach((p) => (p.checked = p.state !== "same")); render(); return;
+
+      case "gmode": S.groupMode = el.dataset.m; render(); bindSheetInputs(); return;
+
+      case "keep": {
+        const k = el.dataset.k;
+        S.keep[k] = !S.keep[k];
+        render(); bindSheetInputs(); return;
+      }
+
+      case "do-import": {
+        const picked = S.parsed.filter((p) => p.checked);
+        if (!picked.length) { toast("先勾选要导入的书源"); return; }
+        const flash = [];
+        picked.forEach((p) => {
+          const exists = byUrl(p.url);
+          const group = S.groupMode === "none"
+            ? (exists && S.keep.group ? exists.group : p.group)
+            : (S.groupMode === "append"
+              ? [...new Set([...String((exists && S.keep.group ? exists.group : p.group) || "").split(",").filter(Boolean), S.importGroup].filter(Boolean))].join(",")
+              : S.importGroup);
+          const rec = {
+            url: p.url,
+            name: exists && S.keep.name ? exists.name : p.name,
+            group: group || "",
+            type: p.type,
+            enabled: exists && S.keep.enable ? exists.enabled : true,
+            lastUpdate: p.lastUpdate || Date.now(),
+            respond: exists ? exists.respond : 1200,
+            weight: exists ? exists.weight : 0,
+            tags: exists ? exists.tags : [],
+            rules: (p.raw && {
+              searchUrl: p.raw.searchUrl,
+              search: p.raw.ruleSearch,
+              info: p.raw.ruleBookInfo,
+              toc: p.raw.ruleToc,
+              content: p.raw.ruleContent
+            }) || exists?.rules || {}
+          };
+          const at = S.sources.findIndex((x) => x.url === p.url);
+          if (at >= 0) S.sources[at] = { ...S.sources[at], ...rec };
+          else { S.sources.push(rec); flash.push(p.url); }
+        });
+        S.flash = flash;
+        S.parsed = [];
+        S.screen = "sources";
+        S.sheet = null;
+        S.q = "";
+        S.group = "全部";
+        S.groupMode = "none";
+        S.importGroup = "";
+        render();
+        toast(`已导入 ${picked.length} 个书源`);
+        later(1400, () => { S.flash = []; render(); });
+        return;
+      }
+
+      case "close-preview":
+        S.screen = "sources"; S.parsed = []; render(); return;
+
+      case "open-source":
+        S.detail = url;
+        S.openRule = null;
+        S.screen = "detail";
+        render(); return;
+
+      case "toggle": {
+        const s = byUrl(url);
+        if (!s) return;
+        s.enabled = !s.enabled;
+        render(); bindSheetInputs();
+        toast(`${s.name} 已${s.enabled ? "启用" : "停用"}`);
+        return;
+      }
+
+      case "toggle-rule":
+        S.openRule = S.openRule === el.dataset.k ? null : el.dataset.k;
+        render(); return;
+
+      case "open-test":
+        S.detail = url;
+        openSheet("test");
+        return;
+
+      case "run-test":
+        runTest();
+        return;
+
+      case "refetch": {
+        const s = byUrl(url);
+        toast(`正在从 ${s ? s.url.replace(/^https?:\/\//, "") : ""} 重新拉取…`);
+        later(1200, () => {
+          if (s) { s.lastUpdate = Date.now(); s.respond = 700; }
+          render();
+          toast("已更新，源文件时间已刷新");
+        });
+        return;
+      }
+
+      case "check-all": {
+        toast("开始校验 6 个书源（9 并发）…");
+        later(1500, () => toast("校验完成：5 个正常，1 个「搜索正文失效」"));
+        return;
+      }
+
+      case "ask-del":
+        S.detail = url;
+        openSheet("del");
+        return;
+
+      case "do-del": {
+        const s = byUrl(S.detail);
+        S.sources = S.sources.filter((x) => x.url !== S.detail);
+        S.screen = "sources";
+        S.sheet = null;
+        sheetHost.innerHTML = "";
+        sheetHost.dataset.kind = "";
+        scrim.classList.remove("on");
+        render();
+        toast(`已删除${s ? "「" + s.name + "」" : "书源"}`);
+        return;
+      }
+
+      // ---------- 订阅与自动更新 ----------
+      case "open-auto": S.screen = "auto"; render(); return;
+      case "open-quarantine": S.screen = "quarantine"; render(); return;
+      case "cycle-freq": {
+        const i = FREQS.findIndex((f) => f[0] === S.auto.freq);
+        S.auto.freq = FREQS[(i + 1) % FREQS.length][0];
+        render();
+        toast(`检查频率：${freqLabel(S.auto.freq)}`);
+        return;
+      }
+      case "auto-flag": {
+        const k = el.dataset.k;
+        S.auto[k] = !S.auto[k];
+        render();
+        if (k === "autoDelete") toast(S.auto.autoDelete ? "已开启：隔离满 30 天自动删除" : "已关闭自动删除，隔离区只能手动清理");
+        return;
+      }
+      case "toggle-sub": {
+        const sub = S.auto.subs.find((s) => s.id === el.dataset.id);
+        if (!sub) return;
+        sub.enabled = !sub.enabled;
+        render();
+        toast(`${sub.name} 已${sub.enabled ? "启用" : "停用"}`);
+        return;
+      }
+      case "open-sub-add":
+        S.tmp.subUrl = "";
+        openSheet("subAdd");
+        return;
+      case "save-sub": {
+        const u = (S.tmp.subUrl || "").trim();
+        if (!/^https?:\/\//i.test(u)) { toast("请填 http(s) 开头的地址"); return; }
+        const name = u.replace(/^https?:\/\//, "").split("/")[0];
+        S.auto.subs.push({ id: "s" + Date.now().toString(36), name, url: u, lastCheck: 0, count: 0, enabled: true, fails: 0 });
+        closeSheet();
+        render();
+        toast("已添加订阅，下次检查会下载并校验");
+        return;
+      }
+      case "run-check": startAutoCheck(); return;
+      case "restore-q": {
+        const q = S.quarantine.find((x) => x.url === el.dataset.url);
+        if (!q) return;
+        S.quarantine = S.quarantine.filter((x) => x.url !== q.url);
+        if (!byUrl(q.url)) {
+          S.sources.push({ url: q.url, name: q.name, group: "", type: 0, enabled: true, lastUpdate: 0, respond: 0, weight: 0, tags: [], rules: {} });
+        }
+        S.flash.push(q.url);
+        render();
+        toast(`已恢复「${q.name}」，建议先跑一次测试搜索`);
+        later(1400, () => { S.flash = []; render(); });
+        return;
+      }
+      case "del-q": {
+        const q = S.quarantine.find((x) => x.url === el.dataset.url);
+        S.quarantine = S.quarantine.filter((x) => x.url !== el.dataset.url);
+        render();
+        toast(q ? `已删除「${q.name}」` : "已删除");
+        return;
+      }
+
+      // ---------- 换源 ----------
+      case "open-change":
+        openSheet("change");
+        return;
+      case "pick-cand":
+        S.change.picked = Number(el.dataset.i);
+        refreshSheet();
+        return;
+      case "do-change": {
+        const c = S.change;
+        if (c.picked === null) return;
+        const target = c.list[c.picked];
+        S.change = { ...c, source: target.name };
+        closeSheet();
+        render();
+        toast(`已换源 · ${target.name} · 进度对齐到 ${c.chapter}`);
+        return;
+      }
+    }
+  });
+
+  // 点击遮罩关浮层
+  scrim.addEventListener("click", closeSheet);
+
+  /* ============================================================
+     右侧面板：场景跳转 / 主题 / 重置
+     ============================================================ */
+  const SCENES = [
+    ["我的 · 新增入口", () => { S.screen = "me"; S.sheet = null; }],
+    ["书源管理", () => { S.screen = "sources"; S.sheet = null; }],
+    ["添加书源面板", () => { S.screen = "sources"; openSheet("add"); }],
+    ["导入预览（三态）", () => { S.screen = "sources"; const r = parsePayload(SAMPLE); S.parsed = r.items; S.screen = "preview"; S.sheet = null; render(); }],
+    ["书源详情 / 测试搜索", () => { S.screen = "sources"; S.detail = S.sources[0].url; S.openRule = "search"; S.screen = "detail"; S.sheet = null; render(); openSheet("test"); }],
+    ["阅读页 · 换源", () => { S.screen = "reader"; S.sheet = null; render(); }],
+    ["换源候选（并发搜索结果）", () => { S.screen = "reader"; render(); openSheet("change"); }],
+    ["订阅与自动更新（点右上角跑一次）", () => { S.screen = "auto"; S.sheet = null; render(); }],
+    ["失效隔离区", () => { S.screen = "quarantine"; S.sheet = null; render(); }]
+  ];
+
+  function syncJump() {
+    const host = $("#jump");
+    if (!host) return;
+    host.innerHTML = SCENES.map(([label], i) => {
+      const on = (i === 0 && S.screen === "me") || (i === 1 && S.screen === "sources" && !S.sheet) ||
+        (i === 2 && S.sheet === "add") || (i === 3 && S.screen === "preview") ||
+        (i === 4 && S.screen === "detail") || (i === 5 && S.screen === "reader" && !S.sheet) ||
+        (i === 6 && S.sheet === "change") || (i === 7 && S.screen === "auto") ||
+        (i === 8 && S.screen === "quarantine");
+      return `<button class="${on ? "on" : ""}" data-scene="${i}"><i>${i + 1}</i>${label}</button>`;
+    }).join("");
+  }
+
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-scene]");
+    if (!b) return;
+    const i = Number(b.dataset.scene);
+    clearTimers();
+    S.sheet = null;
+    sheetHost.innerHTML = "";
+    sheetHost.dataset.kind = "";
+    scrim.classList.remove("on");
+    SCENES[i][1]();
+    render();
+    bindSheetInputs();
+  });
+
+  $("#themeBtn").addEventListener("click", () => {
+    S.theme = S.theme === "night" ? "light" : "night";
+    $("#themeBtn").textContent = S.theme === "night" ? "切回浅色主题" : "切到夜读主题";
+    render();
+  });
+
+  $("#resetBtn").addEventListener("click", () => {
+    clearTimers();
+    S = blank();
+    sheetHost.innerHTML = "";
+    sheetHost.dataset.kind = "";
+    scrim.classList.remove("on");
+    $("#themeBtn").textContent = "切到夜读主题";
+    render();
+    toast("原型已重置");
+  });
+
+  /* 启动 */
+  // 支持 ?scene=0..6 直接落到某个场景、?theme=night 切夜读，方便截图/评审
+  const searchStr = (typeof location !== "undefined" ? location.search : "")
+    || (document.location ? document.location.search : "") || "";
+  const params = new URLSearchParams(searchStr);
+  if (params.get("theme") === "night") {
+    S.theme = "night";
+    $("#themeBtn").textContent = "切回浅色主题";
+  }
+  const sceneParam = params.get("scene");
+  if (sceneParam !== null) {
+    const i = Number(sceneParam);
+    if (SCENES[i]) SCENES[i][1]();
+  }
+  render();
+  bindSheetInputs();
+
+  // ?run=1 自动跑一次检查，方便截图/评审
+  if (params.get("run") === "1") later(300, startAutoCheck);
+})();
+</script>
+</body>
+</html>

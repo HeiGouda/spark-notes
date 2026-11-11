@@ -30,11 +30,12 @@ describe("电子书排版样式", () => {
     expect(readerCss(base)).not.toContain("writing-mode");
   });
 
-  it("自由倍数落到电脑三档，不再按原数写进行距", () => {
-    expect(readerCss({ ...base, leading: 1.9, desk: true })).toContain("line-height: 1.8 !important");
-    expect(readerCss({ ...base, leading: 1.35, desk: true })).toContain("line-height: 1.45 !important");
-    expect(readerCss({ ...base, leading: 2.7, desk: true })).toContain("line-height: 2.4 !important");
-    expect(readerCss({ ...base, leading: 9, desk: true })).toContain("line-height: 2.4 !important");
+  it("电脑端行距按数字排，加减能停在原先会回弹的三个数上", () => {
+    expect(readerCss({ ...base, leading: 1.6, desk: true })).toContain("line-height: 1.6 !important");
+    expect(readerCss({ ...base, leading: 1.9, desk: true })).toContain("line-height: 1.9 !important");
+    expect(readerCss({ ...base, leading: 1.35, desk: true })).toContain("line-height: 1.35 !important");
+    expect(readerCss({ ...base, leading: 2.7, desk: true })).toContain("line-height: 2.7 !important");
+    expect(readerCss({ ...base, leading: 9, desk: true })).toContain("line-height: 2.8 !important");
   });
 
   it("竖排书根上的 vrtl 换成横排类，横排书不动", () => {
@@ -76,7 +77,9 @@ describe("电子书排版样式", () => {
     expect(doc.body.style.getPropertyPriority("line-height")).toBe("important");
     expect(doc.querySelector(".fig")?.getAttribute("style")).toBeNull();
     applyDeskLineHeight(doc, "1.35");
-    expect(p?.style.lineHeight).toBe("1.45");
+    expect(p?.style.lineHeight).toBe("1.35");
+    applyDeskLineHeight(doc, "1.6");
+    expect(p?.style.lineHeight).toBe("1.6");
   });
 
   it("选了宋体、楷体时带上打包字体的 @font-face", () => {

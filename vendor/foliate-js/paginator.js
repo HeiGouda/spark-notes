@@ -1753,13 +1753,14 @@ export class Paginator extends HTMLElement {
     #canGoToIndex(index) {
         return index >= 0 && index <= this.sections.length - 1
     }
-    async #goTo({ index, anchor, select}) {
+    async #goTo({ index, anchor, select, reload }) {
         this.unpeek()
-        if (index === this.#index) await this.#display({ index, anchor, select })
+        // reload：同一章也重新取正文。当前页先留着，新的一章排好再换，避免整页空白。
+        if (index === this.#index && !reload) await this.#display({ index, anchor, select })
         else {
             const oldIndex = this.#index
             const onLoad = detail => {
-                this.sections[oldIndex]?.unload?.()
+                if (oldIndex !== index) this.sections[oldIndex]?.unload?.()
                 this.setStyles(this.#styles)
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }

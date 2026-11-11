@@ -137,6 +137,7 @@ onMounted(async () => {
   window.addEventListener("keydown", onKey, true);
   try {
     await reading.init();
+    await reading.refreshAccess();
     void reading.ensureCovers();
     if (!reading.blockReason) void reading.refreshCloud().catch((e) => { reading.cloudError = e instanceof Error ? e.message : String(e); });
   } catch (e) {

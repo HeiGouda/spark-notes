@@ -1,6 +1,7 @@
 mod ai;
 mod archive;
 mod book;
+mod booksource;
 mod chat;
 mod diagram_text;
 mod doctype;
@@ -1030,6 +1031,12 @@ pub fn run() {
             mobile::commands::mobile_page_turn_prefetch,
             #[cfg(target_os = "android")]
             mobile::commands::mobile_page_turn_stop,
+    booksource::bs_fetch,
+    booksource::bs_read_file,
+    booksource::bs_write_text,
+    booksource::bs_load,
+    booksource::bs_save,
+    shelf::shelf_write_text,
             #[cfg(target_os = "android")]
             shelf::commands::shelf_list,
             #[cfg(target_os = "android")]

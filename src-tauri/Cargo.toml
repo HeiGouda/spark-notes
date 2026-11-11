@@ -1,6 +1,6 @@
 [package]
 name = "spark"
-version = "3.1.20"
+version = "3.6.0"
 description = "Spark"
 authors = ["Spark Notes contributors"]
 license = "MIT"
@@ -30,13 +30,15 @@ serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 notify = "8.2.0"
 ureq = "2.12"
+base64 = "0.22"
+url = "2"
 quick-xml = "0.37"
 zip = "2.2"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Cryptography"] }
 # 与当前 Tauri / wry 使用的 WebView2 绑定保持同一版
 webview2-com = "0.38.2"
 windows-core = "0.61"

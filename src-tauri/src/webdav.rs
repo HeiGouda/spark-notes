@@ -1,7 +1,8 @@
 //! WebDAV 同步。云端是正本：「上传」把本地改动推到云端，「同步」让本地与云端一致。
 //! 会覆盖或删除文件的步骤先列清单，用户确认后才执行；被覆盖、删除的文件都能找回
 //! （云端的移到 `.spark-trash/`，本地的存历史版本或移进回收站）。
-//! 密码只进系统凭据库。上次同步的记录在 `.ttnote/sync/state.json`，不参与同步。
+//! 密码进系统凭据库，并在用户数据目录留一份 DPAPI 副本（不放安装目录）。
+//! 上次同步的记录在 `.ttnote/sync/state.json`，不参与同步。
 
 use crate::doctype;
 use crate::fsops;
@@ -1212,22 +1213,219 @@ pub fn run_vault(
 }
 
 const CRED_PREFIX: &str = "Spark:webdav:";
+/// 与 tauri.conf.json 的 identifier 相同，凭据副本放在这个用户数据目录里，重装不会清掉。
+const APP_ID: &str = "com.spark.app";
+
+/// 凭据键用的库路径。Windows 上忽略斜杠、盘符大小写、末尾分隔符和 `\\?\` 前缀，避免重装或重新选文件夹后对不上。
+pub fn canonical_vault_key(root: &Path) -> String {
+    #[cfg(windows)]
+    {
+        let mut s = root.to_string_lossy().replace('/', "\\");
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            s = format!(r"\\{rest}");
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            s = rest.to_string();
+        }
+        if s.len() > 3 {
+            while s.ends_with('\\') {
+                s.pop();
+            }
+        }
+        return s.to_lowercase();
+    }
+    #[cfg(not(windows))]
+    {
+        let mut s = root.to_string_lossy().into_owned();
+        while s.len() > 1 && s.ends_with('/') {
+            s.pop();
+        }
+        s
+    }
+}
+
+fn push_unique(out: &mut Vec<String>, value: String) {
+    if !value.is_empty() && !out.iter().any(|item| item == &value) {
+        out.push(value);
+    }
+}
+
+/// 查找顺序：规范化路径在前，历史上按原文哈希的路径还留着，避免已保存的密码对不上。
+fn key_materials(root: &Path) -> Vec<String> {
+    let raw = root.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    push_unique(&mut out, canonical_vault_key(root));
+    push_unique(&mut out, raw.clone());
+    let slash = raw.replace('/', "\\");
+    push_unique(&mut out, slash.clone());
+    push_unique(&mut out, raw.replace('\\', "/"));
+    let trimmed = slash.trim_end_matches('\\').to_string();
+    push_unique(&mut out, trimmed.clone());
+    if !trimmed.ends_with(':') {
+        push_unique(&mut out, format!("{trimmed}\\"));
+        push_unique(&mut out, format!("{trimmed}/"));
+    }
+    let snapshot = out.clone();
+    for item in snapshot {
+        push_unique(&mut out, item.to_lowercase());
+    }
+    out
+}
+
+fn account_for(material: &str) -> String {
+    format!("{CRED_PREFIX}{}", hash_bytes(material.as_bytes()))
+}
+
+fn password_accounts(root: &Path) -> Vec<String> {
+    key_materials(root).into_iter().map(|item| account_for(&item)).collect()
+}
 
 pub fn credential_account(root: &Path) -> String {
-    format!("{CRED_PREFIX}{}", hash_bytes(root.to_string_lossy().as_bytes()))
+    account_for(&canonical_vault_key(root))
+}
+
+fn protected_path(dir: &Path, material: &str) -> PathBuf {
+    dir.join(format!("{}.bin", hash_bytes(material.as_bytes())))
+}
+
+fn read_protected_in(dir: &Path, material: &str) -> Result<Option<String>, String> {
+    let path = protected_path(dir, material);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读取凭据副本失败：{e}")),
+    };
+    #[cfg(windows)]
+    {
+        let plain = crate::secret::unprotect_local(&bytes)?;
+        let text = String::from_utf8(plain).map_err(|_| "凭据副本无法识别".to_string())?;
+        return Ok((!text.is_empty()).then_some(text));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bytes;
+        Ok(None)
+    }
+}
+
+fn write_protected_in(dir: &Path, material: &str, password: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        fs::create_dir_all(dir).map_err(|e| format!("创建凭据目录失败：{e}"))?;
+        let blob = crate::secret::protect_local(password.as_bytes())?;
+        return vault::atomic_write_bytes(&protected_path(dir, material), &blob);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (dir, material, password);
+        Ok(())
+    }
+}
+
+fn user_secret_dir() -> Result<PathBuf, String> {
+    let base = std::env::var_os("APPDATA").filter(|value| !value.is_empty()).ok_or("找不到用户数据目录")?;
+    Ok(PathBuf::from(base).join(APP_ID).join("secrets").join("webdav"))
+}
+
+/// 安装目录里如果还有旧副本，重装覆盖程序目录时会被清掉。读到就搬到用户数据目录。
+fn install_secret_dirs() -> Vec<PathBuf> {
+    let Ok(exe) = std::env::current_exe() else { return Vec::new() };
+    let Some(dir) = exe.parent() else { return Vec::new() };
+    vec![dir.join("secrets").join("webdav"), dir.join(".spark").join("webdav")]
+}
+
+fn remember_password(material: &str, password: &str) {
+    let _ = write_secret(&account_for(material), password);
+    if let Ok(dir) = user_secret_dir() {
+        let _ = write_protected_in(&dir, material, password);
+    }
 }
 
 pub fn save_password(root: &Path, password: &str) -> Result<(), String> {
-    write_secret(&credential_account(root), password)
+    let key = canonical_vault_key(root);
+    let cred = write_secret(&account_for(&key), password);
+    #[cfg(windows)]
+    {
+        let file = user_secret_dir().and_then(|dir| write_protected_in(&dir, &key, password));
+        return match (cred, file) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Ok(()), Err(err)) => {
+                eprintln!("WebDAV 凭据没有写入用户数据目录：{err}");
+                Ok(())
+            }
+            (Err(_), Ok(())) => Ok(()),
+            (Err(err), Err(_)) => Err(err),
+        };
+    }
+    #[cfg(not(windows))]
+    cred
 }
 
 pub fn load_password(root: &Path) -> Result<Option<String>, String> {
-    read_secret(&credential_account(root))
+    let key = canonical_vault_key(root);
+    if let Ok(dir) = user_secret_dir() {
+        if let Some(password) = read_protected_in(&dir, &key)? {
+            return Ok(Some(password));
+        }
+    }
+    for account in password_accounts(root) {
+        if let Some(password) = read_secret(&account)?.filter(|item| !item.is_empty()) {
+            remember_password(&key, &password);
+            return Ok(Some(password));
+        }
+    }
+    for dir in install_secret_dirs() {
+        for material in key_materials(root) {
+            if let Some(password) = read_protected_in(&dir, &material)? {
+                remember_password(&key, &password);
+                let _ = fs::remove_file(protected_path(&dir, &material));
+                return Ok(Some(password));
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn webdav_password_key_ignores_windows_path_spelling() {
+        let raw = r"D:\库\笔记";
+        let path = Path::new(raw);
+        assert_eq!(canonical_vault_key(path), canonical_vault_key(Path::new(r"D:/库/笔记")));
+        assert_eq!(canonical_vault_key(path), canonical_vault_key(Path::new(r"D:\库\笔记\")));
+        assert_eq!(canonical_vault_key(path), canonical_vault_key(Path::new(r"\\?\D:\库\笔记")));
+        assert_eq!(canonical_vault_key(path), canonical_vault_key(Path::new(r"d:\库\笔记")));
+        let names = password_accounts(path);
+        let historical = format!("{CRED_PREFIX}{}", hash_bytes(raw.as_bytes()));
+        assert_eq!(names[0], credential_account(path));
+        assert!(names.contains(&historical));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn protected_copy_roundtrip_uses_the_given_directory() {
+        let dir = std::env::temp_dir().join(format!("spark-webdav-secret-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let key = canonical_vault_key(Path::new(r"D:\库\笔记"));
+        let sample = "unit-test-only";
+        write_protected_in(&dir, &key, sample).unwrap();
+        assert_eq!(read_protected_in(&dir, &key).unwrap().as_deref(), Some(sample));
+        let legacy = dir.join("old");
+        let kept = dir.join("user");
+        fs::create_dir_all(&legacy).unwrap();
+        let legacy_key = r"D:\库\笔记";
+        write_protected_in(&legacy, legacy_key, sample).unwrap();
+        let found = read_protected_in(&legacy, legacy_key).unwrap();
+        assert_eq!(found.as_deref(), Some(sample));
+        write_protected_in(&kept, &key, found.unwrap().as_str()).unwrap();
+        let _ = fs::remove_file(protected_path(&legacy, legacy_key));
+        assert!(!protected_path(&legacy, legacy_key).exists());
+        assert_eq!(read_protected_in(&kept, &key).unwrap().as_deref(), Some(sample));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn chinese_remote_dir_and_nested_hrefs_keep_full_paths() {

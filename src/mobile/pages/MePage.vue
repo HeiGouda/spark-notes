@@ -6,16 +6,19 @@ import { timeLabel } from "../browse";
 import { useMobile } from "../store";
 import { useMobileAi } from "../ai";
 import { useShelf } from "../shelf";
+import { useBookSources } from "../booksource/store";
 import { go } from "../nav";
 
 const store = useMobile();
 const ai = useMobileAi();
 const shelf = useShelf();
+const books = useBookSources();
 const shelfLabel = computed(() => store.vaults.find((v) => v.id === shelf.vaultId)?.name ?? "未设置");
 const version = ref("");
 
 onMounted(async () => {
   version.value = await getVersion().catch(() => "");
+  await books.init();
 });
 
 function status(id: string) {
@@ -61,6 +64,22 @@ function status(id: string) {
           <span class="ic"><Icon name="book" :size="20" /></span>
           <span class="main"><div class="name">书架</div></span>
           <span class="v">{{ shelfLabel }} <Icon name="chev" :size="16" /></span>
+        </button>
+        <button class="row" @click="go({ p: 'book-sources' })">
+          <span class="ic"><Icon name="link" :size="20" /></span>
+          <span class="main">
+            <div class="name">
+              书源
+              <span v-if="books.stats.value.total" class="badge">{{ books.stats.value.total }} 个</span>
+              <span v-if="books.stats.value.broken" class="badge danger">失效 {{ books.stats.value.broken }}</span>
+            </div>
+            <div class="sub">导入、检测、清理在线书源</div>
+          </span>
+          <span class="v">
+            <template v-if="books.stats.value.total">{{ books.stats.value.enabled }}/{{ books.stats.value.total }}</template>
+            <template v-else>未导入</template>
+            <Icon name="chev" :size="16" />
+          </span>
         </button>
         <button class="row" @click="go({ p: 'ai-models' })">
           <span class="ic"><Icon name="spark" :size="20" /></span>

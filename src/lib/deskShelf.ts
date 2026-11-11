@@ -1,7 +1,7 @@
 /** 电脑端书架和阅读的纯逻辑。进度文字、书名和笔记库选择沿用手机端。 */
 
 import { coverColor } from "../mobile/reader/cover";
-import { DESK_LEADING, DESK_MARGIN, DESK_MARGIN_SIDE, DESK_VERT_MARGIN, deskLeadingTier } from "../mobile/reader/style";
+import { deskLineHeightNumber, migrateDeskLeading, READ_LEADING_DEFAULT, READ_LEADING_MAX, READ_LEADING_MIN, READ_LEADING_STEP } from "../mobile/reader/style";
 import { progressLabel } from "../mobile/shelf";
 
 export { progressLabel };
@@ -31,11 +31,28 @@ export function cloudCoverFace(name: string, coverUrl: string | null | undefined
 export type DeskSort = "recent" | "name";
 export type ReadFlow = "scroll" | "page";
 export type ReadFont = "书籍自带" | "宋体" | "楷体";
-export type DeskLeading = keyof typeof DESK_LEADING;
-export type DeskMargin = keyof typeof DESK_MARGIN;
 
-/** 上一版页边距占栏宽的百分比。曾经直接存过这些数字。栏宽已改成固定像素，迁移仍按这些百分比认档。 */
-const MARGIN_STEP: Record<DeskMargin, number> = { 窄: 2, 标准: 9, 宽: 18 };
+/** 页边距是左右留白的像素。窄 8、标准 64、宽 104，和原来三档相同。数字越大留白越宽，步进 4。 */
+export const READ_MARGIN_MIN = 8;
+export const READ_MARGIN_MAX = 104;
+export const READ_MARGIN_STEP = 4;
+export const READ_MARGIN_DEFAULT = 64;
+
+const ENUM_MARGIN_SIDE = { 窄: 8, 标准: 64, 宽: 104 } as const;
+/** 上一版用一行大约多少个字表示页边距。字数越多，留白越窄。 */
+const OLD_MARGIN_CHARS = { 窄: 56, 标准: 44, 宽: 32 } as const;
+/** 更早的页边距是栏宽百分比。 */
+const OLD_MARGIN_PERCENT = { 窄: 2, 标准: 9, 宽: 18 } as const;
+
+export { READ_LEADING_MIN, READ_LEADING_MAX, READ_LEADING_STEP, READ_LEADING_DEFAULT, migrateDeskLeading };
+
+/** 已经按左右留白像素存过。旧档位不再按这个标记重解释。 */
+export const READ_PREFS_VERSION = 1;
+
+export function formatDeskLeading(n: number): string {
+  const text = (Math.round(n * 100) / 100).toFixed(2);
+  return text.replace(/0+$/, "").replace(/\.$/, "");
+}
 
 function nearestTier<T extends string>(n: number, steps: Record<T, number>, fallback: T): T {
   let best = fallback;
@@ -56,22 +73,48 @@ function finiteOf(raw: unknown): number {
   return Number.NaN;
 }
 
-/** 行距只有紧凑、标准、宽松。旧的数字落到最接近的一档，默认标准。 */
-export function normalizeDeskLeading(raw: unknown): DeskLeading {
-  return deskLeadingTier(raw);
+/** 行距。档位换成排版数字，其它数字按步进夹在范围内，包括 1.35、1.9、2.7。 */
+export function normalizeDeskLeading(raw: unknown): number {
+  return deskLineHeightNumber(raw);
 }
 
-/** 页边距只有窄、标准、宽。旧的百分比落到最接近的一档，默认标准。 */
-export function normalizeDeskMargin(raw: unknown): DeskMargin {
-  if (typeof raw === "string" && raw in DESK_MARGIN) return raw as DeskMargin;
+function snapMargin(side: number): number {
+  const stepped = Math.round(side / READ_MARGIN_STEP) * READ_MARGIN_STEP;
+  return Math.min(READ_MARGIN_MAX, Math.max(READ_MARGIN_MIN, stepped));
+}
+
+/** 旧的「一行字数」换成左右留白像素。56 字是窄（8px），44 字是标准（64px），32 字是宽（104px）。 */
+function sideFromChars(chars: number): number {
+  const c = Math.min(OLD_MARGIN_CHARS.窄, Math.max(OLD_MARGIN_CHARS.宽, chars));
+  if (c >= OLD_MARGIN_CHARS.标准) {
+    const t = (OLD_MARGIN_CHARS.窄 - c) / (OLD_MARGIN_CHARS.窄 - OLD_MARGIN_CHARS.标准);
+    return Math.round(ENUM_MARGIN_SIDE.窄 + (ENUM_MARGIN_SIDE.标准 - ENUM_MARGIN_SIDE.窄) * t);
+  }
+  const t = (OLD_MARGIN_CHARS.标准 - c) / (OLD_MARGIN_CHARS.标准 - OLD_MARGIN_CHARS.宽);
+  return Math.round(ENUM_MARGIN_SIDE.标准 + (ENUM_MARGIN_SIDE.宽 - ENUM_MARGIN_SIDE.标准) * t);
+}
+
+/** 页边距，单位是左右留白像素。数字越大留白越宽。 */
+export function normalizeDeskMargin(raw: unknown): number {
+  if (typeof raw === "string" && raw in ENUM_MARGIN_SIDE) return ENUM_MARGIN_SIDE[raw as keyof typeof ENUM_MARGIN_SIDE];
   const n = finiteOf(raw);
-  if (!Number.isFinite(n)) return "标准";
-  return nearestTier(n, MARGIN_STEP, "标准");
+  if (!Number.isFinite(n)) return READ_MARGIN_DEFAULT;
+  return snapMargin(n);
+}
+
+/** 第一次打开时把旧档位、旧百分比和按一行字数存的值换成左右留白像素。 */
+export function migrateDeskMargin(raw: unknown): number {
+  if (typeof raw === "string" && raw in ENUM_MARGIN_SIDE) return ENUM_MARGIN_SIDE[raw as keyof typeof ENUM_MARGIN_SIDE];
+  const n = finiteOf(raw);
+  if (!Number.isFinite(n)) return READ_MARGIN_DEFAULT;
+  if (n < OLD_MARGIN_CHARS.宽) return ENUM_MARGIN_SIDE[nearestTier(n, OLD_MARGIN_PERCENT, "标准")];
+  if (n <= OLD_MARGIN_CHARS.窄) return snapMargin(sideFromChars(n));
+  return snapMargin(n);
 }
 
 export const BOOK_EXTS = ["epub", "txt", "mobi", "azw3", "pdf"] as const;
 export const READ_FONT_MIN = 10;
-export const READ_FONT_MAX = 32;
+export const READ_FONT_MAX = 52;
 export const READ_FONT_DEFAULT = 16;
 
 export interface SortableBook {
@@ -128,17 +171,34 @@ export function cloudBlockReason(o: { vault: string | null; mode: string; url: s
 }
 
 /**
- * 页边距是一行大约多少字，乘当前字号得到正文栏宽度，在阅读区里居中。
- * 窄 56 字、标准 44 字、宽 32 字。窗口比这一行更宽时，多出来的是左右留白，一行不会跟着拉长。
- * 阅读区放不下时收窄，但单侧仍留出一截空隙。没量到宽度时按字数直接算。
+ * 页边距是左右留白像素。8 对应原来的窄（一行 56 字、上下 44），64 对应标准（44 字、上下 72），104 对应宽（32 字、上下 108）。
+ * 中间的像素在这三档之间插值，窗口比这一行更窄时仍按侧边留白收窄。
  */
-export function readingColumn(margin: DeskMargin, fontSize = READ_FONT_DEFAULT, viewWidth = 0): { maxInline: string; vertMargin: string } {
+function marginBox(side: number): { chars: number; side: number; vert: number } {
+  const s = Math.min(READ_MARGIN_MAX, Math.max(READ_MARGIN_MIN, side));
+  if (s <= ENUM_MARGIN_SIDE.标准) {
+    const t = (s - ENUM_MARGIN_SIDE.窄) / (ENUM_MARGIN_SIDE.标准 - ENUM_MARGIN_SIDE.窄);
+    return {
+      chars: Math.round(OLD_MARGIN_CHARS.窄 + (OLD_MARGIN_CHARS.标准 - OLD_MARGIN_CHARS.窄) * t),
+      side: Math.round(s),
+      vert: Math.round(44 + (72 - 44) * t),
+    };
+  }
+  const t = (s - ENUM_MARGIN_SIDE.标准) / (ENUM_MARGIN_SIDE.宽 - ENUM_MARGIN_SIDE.标准);
+  return {
+    chars: Math.round(OLD_MARGIN_CHARS.标准 + (OLD_MARGIN_CHARS.宽 - OLD_MARGIN_CHARS.标准) * t),
+    side: Math.round(s),
+    vert: Math.round(72 + (108 - 72) * t),
+  };
+}
+
+export function readingColumn(margin: unknown, fontSize = READ_FONT_DEFAULT, viewWidth = 0): { maxInline: string; vertMargin: string } {
   const font = clampReadSize(fontSize);
-  const cap = DESK_MARGIN[margin] * font;
-  const vert = DESK_VERT_MARGIN[margin];
-  if (!(viewWidth > 0)) return { maxInline: `${cap}px`, vertMargin: `${vert}px` };
-  const room = Math.max(Math.round(font * 12), Math.round(viewWidth) - DESK_MARGIN_SIDE[margin] * 2);
-  return { maxInline: `${Math.min(cap, room)}px`, vertMargin: `${vert}px` };
+  const box = marginBox(normalizeDeskMargin(margin));
+  const cap = box.chars * font;
+  if (!(viewWidth > 0)) return { maxInline: `${cap}px`, vertMargin: `${box.vert}px` };
+  const room = Math.max(Math.round(font * 12), Math.round(viewWidth) - box.side * 2);
+  return { maxInline: `${Math.min(cap, room)}px`, vertMargin: `${box.vert}px` };
 }
 
 export function clampReadSize(n: number): number {

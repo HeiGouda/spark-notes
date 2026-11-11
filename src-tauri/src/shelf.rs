@@ -576,6 +576,44 @@ pub fn save_download(base: &Path, name: &str, bytes: &[u8]) -> Result<LocalBook,
     add_book(base, name, bytes, "cloud")
 }
 
+/// 书源按章下载时，把已经抓到的正文写回书架上的那本 txt。
+/// 只覆盖这一本的文件，不新开一条书架记录。
+/// `update_catalog` 为 false 时不重写书架目录，文件大小留到换源或最后一章再记。
+pub fn write_book_text(base: &Path, id: &str, content: &str, update_catalog: bool) -> Result<u64, String> {
+    let mut books = load(base)?;
+    let size = content.len() as u64;
+    let path = {
+        let book = books.iter().find(|b| b.id == id).ok_or("书架上没有这本书")?;
+        if book_ext(&book.name).as_deref() != Some("txt") {
+            return Err("只能更新 txt 书籍".into());
+        }
+        file_dir(base, id).join(&book.name)
+    };
+    atomic_write(&path, content)?;
+    if update_catalog {
+        if let Some(book) = books.iter_mut().find(|b| b.id == id) {
+            book.size = size;
+        }
+        save(base, &books)?;
+    }
+    Ok(size)
+}
+
+/// 覆盖这一本 txt，并更新书架目录里的大小。
+pub fn replace_book_text(base: &Path, id: &str, content: &str) -> Result<u64, String> {
+    write_book_text(base, id, content, true)
+}
+
+/// 手机和电脑都用这一条：书源章节写进已经在书架上的 txt。
+#[tauri::command]
+pub async fn shelf_write_text(app: tauri::AppHandle, id: String, content: String, update_catalog: bool) -> Result<u64, String> {
+    use tauri::Manager;
+    let base = app.path().app_data_dir().map_err(|e| format!("找不到应用数据目录：{e}"))?;
+    tauri::async_runtime::spawn_blocking(move || write_book_text(&base, &id, &content, update_catalog))
+        .await
+        .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
 /// 电脑端书架命令。书仍放在应用数据目录的同一套书架里，云端账号用笔记库的 WebDAV 凭据，不用手机的 `Spark:mobile:{id}`。
 #[cfg(not(target_os = "android"))]
 #[path = "shelf_desk.rs"]
@@ -1106,6 +1144,38 @@ mod tests {
         assert_eq!(a.origin, "import");
         assert!(import_bytes(&dir, "图片.png", b"x").is_err());
         assert_eq!(import_bytes(&dir, "笔记.pdf", b"pdf").unwrap().name, "笔记.pdf");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_txt_keeps_the_same_book_and_updates_size() {
+        let dir = std::env::temp_dir().join(format!("spark-shelf-replace-{}", now_ms()));
+        let book = import_bytes(&dir, "三体.txt", "旧".as_bytes()).unwrap();
+        let next = "第一章\n新的正文";
+        let size = replace_book_text(&dir, &book.id, next).unwrap();
+        assert_eq!(size, next.len() as u64);
+        let (loaded, path) = book_file(&dir, &book.id).unwrap();
+        assert_eq!(loaded.id, book.id);
+        assert_eq!(loaded.size, size);
+        assert_eq!(fs::read_to_string(path).unwrap(), next);
+        let epub = import_bytes(&dir, "三体.epub", b"e").unwrap();
+        assert!(replace_book_text(&dir, &epub.id, "no").is_err());
+        assert!(replace_book_text(&dir, "missing", "no").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_txt_can_leave_catalog_size_unchanged() {
+        let dir = std::env::temp_dir().join(format!("spark-shelf-replace-nocatalog-{}", now_ms()));
+        let book = import_bytes(&dir, "三体.txt", "旧".as_bytes()).unwrap();
+        let next = "第一章\n新的正文";
+        let size = write_book_text(&dir, &book.id, next, false).unwrap();
+        assert_eq!(size, next.len() as u64);
+        let (loaded, path) = book_file(&dir, &book.id).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), next);
+        assert_eq!(loaded.size, book.size);
+        let updated = replace_book_text(&dir, &book.id, next).unwrap();
+        assert_eq!(book_file(&dir, &book.id).unwrap().0.size, updated);
         let _ = fs::remove_dir_all(&dir);
     }
 

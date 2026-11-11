@@ -40,6 +40,29 @@ async function shrink(blob: Blob): Promise<Uint8Array> {
   return new Uint8Array(await out.arrayBuffer());
 }
 
+/** 网络封面缩成和书内封面一样的 JPEG。不是图片就返回 null，调用方改用按书名上色的封面 */
+export async function compressCover(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (!bytes.length) return null;
+  try {
+    const buf = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buf).set(bytes);
+    return await shrink(new Blob([buf]));
+  } catch {
+    return null;
+  }
+}
+
+/** 相对封面补成绝对地址。data/blob 原样返回 */
+export function absoluteCover(cover: string | null | undefined, base?: string): string {
+  const raw = (cover ?? "").trim();
+  if (!raw || /^(data|blob):/i.test(raw)) return raw;
+  try {
+    return new URL(raw, base || undefined).href;
+  } catch {
+    return raw;
+  }
+}
+
 /** 打开书取出封面，缩到 300px 宽的 JPEG；书里没有封面时返回 null */
 export async function extractCover(url: string, name: string): Promise<Uint8Array | null> {
   if (!hasEmbeddedCover(name)) return null;

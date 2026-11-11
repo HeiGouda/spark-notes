@@ -85,6 +85,11 @@ export const mobileApi = {
   shelfList: () => invoke<ShelfBook[]>("shelf_list"),
   shelfUsage: () => invoke<ShelfUsage>("shelf_usage"),
   shelfImport: (paths: string[]) => invoke<ShelfBook[]>("shelf_import", { paths }),
+  /**
+   * 把书源已经抓到的章节写回书架上的那本 txt，不新加一本书。
+   * updateCatalog 为 false 时只覆盖这一本 txt，不重写书架目录。
+   */
+  shelfWriteText: (id: string, content: string, updateCatalog = true) => invoke<number>("shelf_write_text", { id, content, updateCatalog }),
   shelfRemove: (id: string) => invoke<void>("shelf_remove", { id }),
   shelfRemoveDownloads: () => invoke<number>("shelf_remove_downloads"),
   shelfCloud: (vaultId: string, remoteDir: string) => invoke<CloudBook[]>("shelf_cloud", { vaultId, remoteDir }),

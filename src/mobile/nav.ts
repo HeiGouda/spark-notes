@@ -28,7 +28,17 @@ export type Page =
   | { p: "about" }
   | { p: "note"; path: string; heading?: string }
   | { p: "diagram"; path: string }
-  | { p: "ebook"; id: string };
+  | { p: "ebook"; id: string }
+  /** 书源：列表、导入、预览、详情 */
+  | { p: "book-sources" }
+  | { p: "source-add" }
+  | { p: "source-import" }
+  | { p: "source-detail"; url: string }
+  /** 用书源搜书、在线读 */
+  | { p: "source-search" }
+  | { p: "source-download"; source: string; bookUrl: string; name: string; author: string }
+  /** 书架搜索点进一本书：详情先开，目录随后加载 */
+  | { p: "source-book"; source: string; bookUrl: string; name: string; author: string; cover: string; intro: string };
 
 export type Overlay =
   | { t: "libs" }
@@ -68,6 +78,11 @@ function tabOf(p: Page): Tab | null {
     case "ai-model":
     case "reader-settings":
     case "about":
+    case "book-sources":
+    case "source-add":
+    case "source-import":
+    case "source-search":
+    case "source-detail":
       return "me";
     default:
       return null;

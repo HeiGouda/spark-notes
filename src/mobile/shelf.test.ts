@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { ShelfBook } from "./api";
 import { bookStem, resolveShelfVault, sortBooks } from "./shelf";
@@ -17,6 +18,7 @@ describe("书架排序", () => {
     expect(names).toEqual(expected);
     expect(books[0].name).toBe("三体.epub");
     expect(bookStem("三体.epub")).toBe("三体");
+    expect(bookStem("<b>三体</b>.txt")).toBe("三体");
   });
 });
 

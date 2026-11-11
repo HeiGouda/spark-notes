@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { api } from "../lib/api";
@@ -12,6 +12,8 @@ import {
   isStaleDeleteNotice,
   clampReadSize,
   flowOf,
+  READ_LEADING_DEFAULT,
+  READ_MARGIN_DEFAULT,
   quietUploadFailure,
   restoreShelf,
   shelfIconAction,
@@ -20,11 +22,12 @@ import {
   unsupportedMessage,
   PROGRESS_SAVE_MS,
   progressHandoff,
-  type DeskLeading,
-  type DeskMargin,
   type DeskSort,
   normalizeDeskLeading,
   normalizeDeskMargin,
+  migrateDeskLeading,
+  migrateDeskMargin,
+  READ_PREFS_VERSION,
   type ReadFlow,
   type ReadFont,
 } from "../lib/deskShelf";
@@ -38,7 +41,7 @@ import { useTabsStore } from "./tabs";
 import { useUiStore } from "./ui";
 import { useBookStore } from "./book";
 import { useVaultStore } from "./vault";
-import { parseSyncConfig, useWebdavStore } from "./webdav";
+import { parseSyncConfig } from "./webdav";
 
 export interface BookTab {
   id: string;
@@ -93,7 +96,6 @@ export const useReadingStore = defineStore("reading", () => {
   const tabs = useTabsStore();
   const ui = useUiStore();
   const vault = useVaultStore();
-  const webdav = useWebdavStore();
   const sheets = useBookStore();
 
   const chosenVault = ref<string | null>(null);
@@ -102,8 +104,8 @@ export const useReadingStore = defineStore("reading", () => {
   const openedAt = ref<Record<string, number>>({});
   const flow = ref<Record<string, ReadFlow>>({});
   const size = ref(16);
-  const leading = ref<DeskLeading>("标准");
-  const margin = ref<DeskMargin>("标准");
+  const leading = ref(READ_LEADING_DEFAULT);
+  const margin = ref(READ_MARGIN_DEFAULT);
   const font = ref<ReadFont>("书籍自带");
   const readerTheme = ref<ReaderTheme>("浅色");
 
@@ -168,27 +170,49 @@ export const useReadingStore = defineStore("reading", () => {
     await s.set("size", size.value);
     await s.set("leading", leading.value);
     await s.set("margin", margin.value);
+    await s.set("readPrefs", READ_PREFS_VERSION);
     await s.set("font", font.value);
     await s.set("readerTheme", readerTheme.value);
     await s.save();
   }
 
+  let accessGen = 0;
+
+  /**
+   * 是否能开云端书架只看笔记库里的 sync.json 和已经保存的密码。
+   * 不看内存里的同步状态：启动时那份状态常常还是「未配置」，会把已经绑定的库误报成没绑定。
+   */
   async function refreshAccess() {
+    const gen = ++accessGen;
     const root = vaultId.value;
     if (!root) {
+      if (gen !== accessGen) return;
       access.value = null;
       blockReason.value = cloudBlockReason({ vault: null, mode: "off", url: "", username: "", hasPassword: false });
       return;
     }
-    const cfg = root === vault.root
-      ? { mode: webdav.mode, url: webdav.url, username: webdav.username }
-      : parseSyncConfig(await api.readConfig(root, "sync.json"));
-    const hasPassword = await api.webdavHasPassword(root);
+    let cfg;
+    let hasPassword: boolean;
+    try {
+      cfg = parseSyncConfig(await api.readConfig(root, "sync.json"));
+      hasPassword = await api.webdavHasPassword(root);
+    } catch (e) {
+      if (gen !== accessGen) return;
+      access.value = null;
+      blockReason.value = errorText(e);
+      return;
+    }
+    if (gen !== accessGen) return;
     blockReason.value = cloudBlockReason({ vault: root, mode: cfg.mode, url: cfg.url, username: cfg.username, hasPassword });
     access.value = blockReason.value
       ? null
       : { root, url: cfg.url.trim(), username: cfg.username.trim(), remoteDir: remoteDir.value.trim() || "spark-books" };
   }
+
+  watch(vaultId, () => {
+    if (!ready) return;
+    void refreshAccess();
+  });
 
   async function refreshLocal() {
     books.value = await deskApi.list();
@@ -237,6 +261,7 @@ export const useReadingStore = defineStore("reading", () => {
       const savedSize = await s.get<unknown>("size");
       const savedLeading = await s.get<unknown>("leading");
       const savedMargin = await s.get<unknown>("margin");
+      const savedPrefs = await s.get<unknown>("readPrefs");
       const savedFont = await s.get<unknown>("font");
       const savedTheme = await s.get<unknown>("readerTheme");
       chosenVault.value = typeof chosen === "string" && chosen ? chosen : null;
@@ -245,11 +270,13 @@ export const useReadingStore = defineStore("reading", () => {
       openedAt.value = savedOpened && typeof savedOpened === "object" ? savedOpened as Record<string, number> : {};
       flow.value = savedFlow && typeof savedFlow === "object" ? savedFlow as Record<string, ReadFlow> : {};
       size.value = clampReadSize(typeof savedSize === "number" ? savedSize : 16);
-      leading.value = normalizeDeskLeading(savedLeading);
-      margin.value = normalizeDeskMargin(savedMargin);
+      const prefsReady = savedPrefs === READ_PREFS_VERSION;
+      leading.value = prefsReady ? normalizeDeskLeading(savedLeading) : migrateDeskLeading(savedLeading);
+      margin.value = prefsReady ? normalizeDeskMargin(savedMargin) : migrateDeskMargin(savedMargin);
       font.value = isReaderFont(savedFont) ? savedFont : "书籍自带";
       readerTheme.value = isReaderTheme(savedTheme) ? savedTheme : "浅色";
       await refreshLocal();
+      if (!prefsReady) await persist();
       try {
         await refreshAccess();
       } catch (e) {
@@ -671,14 +698,14 @@ export const useReadingStore = defineStore("reading", () => {
     await persist();
   }
 
-  async function setLeading(next: DeskLeading) {
+  async function setLeading(next: number) {
     const value = normalizeDeskLeading(next);
     if (value === leading.value) return;
     leading.value = value;
     await persist();
   }
 
-  async function setMargin(next: DeskMargin) {
+  async function setMargin(next: number) {
     const value = normalizeDeskMargin(next);
     if (value === margin.value) return;
     margin.value = value;

@@ -623,16 +623,20 @@ ul { list-style: none }
 .book-stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex }
 .book-toolbar { overflow: visible }
 .book-page { position: relative; flex: 1; min-width: 0; min-height: 0; outline: none; background: var(--paper) }
-.book-page.has-sides { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); align-items: center }
-.book-page.has-sides .book-host { grid-column: 2; grid-row: 1; min-width: 0 }
-.book-side { position: relative; grid-row: 1; z-index: 8; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--r-btn); background: var(--paper); color: var(--ink-2); cursor: pointer }
-.book-side .ico { width: 14px; height: 14px }
-.book-side:hover:not(:disabled) { border-color: var(--accent); color: var(--accent) }
-.book-side:disabled { opacity: .4; cursor: default }
-.book-side-prev { grid-column: 1; margin-left: 10px; margin-right: 8px }
-.book-side-next { grid-column: 3; margin-left: 8px; margin-right: 10px }
+.book-page.has-sides .book-host { margin-inline: var(--turn-lane, 64px) }
+.book-turn { position: absolute; z-index: 3; top: 50%; transform: translateY(-50%); box-sizing: content-box; width: 29px; height: 80px; margin: 0; padding: 16px 12px; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; opacity: 0; outline: none; display: flex; align-items: center; justify-content: center }
+.book-turn:focus, .book-turn:focus-visible { outline: none }
+.book-turn-prev { left: 4px }
+.book-turn-next { right: 4px }
+.book-turn::before { content: ""; position: absolute; top: 16px; left: 12px; width: 29px; height: 80px; border: 1px solid var(--line); border-radius: var(--r-btn); background: var(--paper); pointer-events: none }
+.book-turn .ico { position: relative; z-index: 1; width: 16px; height: 16px }
+.book-turn:hover { opacity: 1; color: var(--accent) }
+.book-turn:hover::before { border-color: var(--accent) }
+.book-turn:disabled { cursor: default }
+.book-turn:disabled:hover { opacity: .4; color: var(--ink-2) }
+.book-turn:disabled:hover::before { border-color: var(--line) }
+.book-stage:has(.book-toc) .book-turn-prev { visibility: hidden; pointer-events: none }
 .book-toc { position: absolute; z-index: 6; top: 0; bottom: 0; left: 0; width: 280px; max-width: 280px; overflow: auto; border-right: 1px solid var(--line); background: var(--paper); padding: 8px 0 }
-.book-page.has-sides ~ .book-toc { left: 46px }
 .book-toc .toc-item { overflow: hidden }
 .book-toc .menu-item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .book-toc .menu-item .hint { flex: none }
@@ -657,7 +661,7 @@ ul { list-style: none }
 .set-step button { width: 28px; height: 26px; padding: 0; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer }
 .set-step button:hover:not(:disabled) { background: var(--hover); color: var(--accent) }
 .set-step button:disabled { opacity: .35; cursor: default }
-.set-num { min-width: 32px; padding: 0 2px; text-align: center; font: 600 14px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--ink) }
+.set-num { min-width: 42px; padding: 0 2px; text-align: center; font: 600 14px/1 var(--f-ui); font-variant-numeric: tabular-nums; color: var(--ink) }
 .set-swatches { display: inline-flex; align-items: center; gap: 10px }
 .set-swatch { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-btn); cursor: pointer }
 .set-swatch.is-on { box-shadow: 0 0 0 1px var(--paper), 0 0 0 3px var(--accent) }

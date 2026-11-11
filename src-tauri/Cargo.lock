@@ -3666,8 +3666,9 @@ dependencies = [
 
 [[package]]
 name = "spark"
-version = "3.1.20"
+version = "3.6.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "notify",
  "quick-xml 0.37.5",
@@ -3684,6 +3685,7 @@ dependencies = [
  "tauri-plugin-store",
  "tempfile",
  "ureq",
+ "url",
  "webview2-com",
  "windows-core 0.61.2",
  "windows-sys 0.59.0",

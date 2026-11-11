@@ -6,6 +6,7 @@ import { useMobile } from "./store";
 import { toast } from "./nav";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { extractCover } from "./reader/cover";
+import { plainText } from "./booksource/rule";
 
 let store: Store | null = null;
 
@@ -17,8 +18,9 @@ async function open(): Promise<Store> {
 export type ShelfSort = "recent" | "added" | "name";
 
 export function bookStem(name: string): string {
-  const i = name.lastIndexOf(".");
-  return i > 0 ? name.slice(0, i) : name;
+  const clean = plainText(name) || name;
+  const i = clean.lastIndexOf(".");
+  return i > 0 ? clean.slice(0, i) : clean;
 }
 
 /** 还没有阅读进度时，“最近阅读”和“导入时间”都按导入先后排 */
@@ -78,6 +80,10 @@ export const useShelf = defineStore("shelf", () => {
   async function loadCovers() {
     const found = await mobileApi.shelfCovers();
     covers.value = Object.fromEntries(Object.entries(found).map(([id, path]) => [id, path ? convertFileSrc(path) : ""]));
+  }
+
+  function reloadCovers(): Promise<void> {
+    return loadCovers();
   }
 
   /** 给还没有封面的书逐本去书里取封面，在后台慢慢做，不挡着书架 */
@@ -190,6 +196,6 @@ export const useShelf = defineStore("shelf", () => {
 
   return {
     books, cloud, vaultId, remoteDir, usage, sort, error, shown, onCloud, progress, downloads, covers,
-    init, refreshLocal, addLocal, refreshCloud, setVault, setRemoteDir, download, ensureCovers,
+    init, refreshLocal, addLocal, refreshCloud, setVault, setRemoteDir, download, ensureCovers, reloadCovers,
   };
 });

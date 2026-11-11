@@ -1,0 +1,26 @@
+[
+  {
+    "bookSourceUrl": "https://kept.example/a",
+    "bookSourceName": "清单甲",
+    "bookSourceGroup": "精选",
+    "enabled": true,
+    "searchUrl": "https://kept.example/s?k={{key}}"
+  },
+  {
+    "bookSourceUrl": "https://kept.example/a",
+    "bookSourceName": "重复的甲",
+    "bookSourceGroup": "重复",
+    "enabled": false
+  },
+  {
+    "bookSourceUrl": "notaurl",
+    "bookSourceName": "丢掉"
+  },
+  {
+    "bookSourceUrl": "https://new.example/b",
+    "bookSourceName": "清单乙",
+    "bookSourceGroup": "精选",
+    "enabled": true,
+    "searchUrl": "https://new.example/s?k={{key}}"
+  }
+]

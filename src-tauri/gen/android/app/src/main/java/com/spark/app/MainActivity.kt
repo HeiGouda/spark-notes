@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
   private var nativePages: NativePages? = null
+  private var webview: WebView? = null
   /** 系统的两个参数实现会再调回一个参数的版本，这里挡住，避免选字时栈溢出 */
   private var actionModeGuard = false
   private var lastKbCss = -1
@@ -28,8 +29,15 @@ class MainActivity : TauriActivity() {
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
   }
 
+  override fun onResume() {
+    super.onResume()
+    // 从系统文件选择器 / 别的 App 回来时，窗口偶尔拿不回输入焦点，界面看着正常却点不动
+    webview?.post { webview?.requestFocus() }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    this.webview = webView
     PageTurn.attach(this, webView)
     watchKeyboard(webView)
     val pages = NativePages(this)
