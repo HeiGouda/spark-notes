@@ -1109,10 +1109,15 @@ impl Dav for UreqDav {
     }
 
     fn delete(&self, rel: &str) -> Result<(), String> {
-        self.agent.delete(&self.url_for(rel)).set("Authorization", &self.auth).call().map(|_| ()).or_else(|e| {
-            let text = format!("{e}");
-            if text.contains("404") { Ok(()) } else { Err(http_err("删除远端文件失败", e)) }
-        })
+        // 不跟随重定向。文件夹地址不带结尾 / 时服务器回 301，ureq 会把 DELETE 改成 GET；
+        // 跳到 http 地址时还会丢掉密码，服务器回 401，文件夹却还在。
+        match self.plain.delete(&self.url_for(rel)).set("Authorization", &self.auth).call() {
+            Ok(r) if (200..300).contains(&r.status()) => Ok(()),
+            Ok(r) if (300..400).contains(&r.status()) && r.header("Location").is_some_and(|l| l.trim_end().ends_with('/')) => self.delete_dir(rel),
+            Ok(r) => Err(format!("删除远端文件失败：HTTP {}", r.status())),
+            Err(ureq::Error::Status(404, _)) => Ok(()),
+            Err(e) => Err(http_err("删除远端文件失败", e)),
+        }
     }
 
     fn ensure_dir(&self, rel: &str) -> Result<(), String> {
@@ -1554,6 +1559,20 @@ mod tests {
         assert_eq!(tree[&format!("{trash}/读书笔记/社会性动物 (第12版)/社会性动物.md")].as_deref(), Some("感悟".as_bytes()));
         assert_eq!(tree[&format!("{trash}/读书笔记/社会性动物 (第12版)/图/a.png")].as_deref(), Some("png".as_bytes()));
         assert_eq!(tree[&format!("{trash}/周报.md")].as_deref(), Some("周报".as_bytes()));
+    }
+
+    #[test]
+    fn old_trash_dir_is_removed_when_server_redirects_folder() {
+        let (url, tree) = serve_apache_like(vec![(".spark-trash/2020-01-01/000000/旧.md", "旧"), (".spark-trash/2999-01-01/000000/新.md", "新")]);
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "周报.md", "你好");
+        let dav = UreqDav::new(&url, "", "u", "p").unwrap();
+        let report = upload(tmp.path(), &dav, &[]);
+        assert!(report.errors.is_empty(), "{report:?}");
+        let tree = tree.lock().unwrap();
+        assert!(!tree.keys().any(|k| k.starts_with(".spark-trash/2020-01-01")), "{:?}", tree.keys().collect::<Vec<_>>());
+        assert!(tree.contains_key(".spark-trash/2999-01-01/000000/新.md"));
+        assert_eq!(tree["周报.md"].as_deref(), Some("你好".as_bytes()));
     }
 
     #[test]
