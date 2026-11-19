@@ -340,6 +340,80 @@ export function tocItemPercent(index: number | null | undefined, fractions: Arra
   return Math.round(fraction * 100);
 }
 
+export interface TocLocateEntry {
+  id?: number | null;
+  href: string;
+  index?: number | null;
+}
+
+/**
+ * 当前正在读的是目录里的哪一项。
+ * 优先用 foliate 给每条目录编的唯一 id（卷标题和首章共用同一个 href 时能分清）；
+ * 再按 href；都没有时按当前节号取不晚于它的最后一条。
+ */
+export function activeTocIndex(
+  toc: readonly TocLocateEntry[],
+  active: { id?: number | null; href?: string; section?: number | null },
+): number {
+  if (active.id != null) {
+    const byId = toc.findIndex((item) => item.id === active.id);
+    if (byId >= 0) return byId;
+  }
+  if (active.href) {
+    const byHref = toc.findIndex((item) => item.href === active.href);
+    if (byHref >= 0) return byHref;
+  }
+  if (typeof active.section === "number" && active.section >= 0) {
+    let best = -1;
+    let bestSection = -1;
+    for (let i = 0; i < toc.length; i++) {
+      const idx = toc[i].index;
+      if (typeof idx === "number" && idx <= active.section && idx >= bestSection) {
+        bestSection = idx;
+        best = i;
+      }
+    }
+    if (best >= 0) return best;
+  }
+  return -1;
+}
+
+/** 打开目录或大纲时，把当前项滚到面板正中，只改面板自身的 scrollTop，不牵动外层视口。 */
+export function centerScrollTop(o: {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+  containerTop: number;
+  itemTop: number;
+  itemHeight: number;
+}): number {
+  if (!(o.clientHeight > 0)) return o.scrollTop;
+  const maxTop = Math.max(0, o.scrollHeight - o.clientHeight);
+  const raw = o.scrollTop + (o.itemTop - o.containerTop) - o.clientHeight / 2 + o.itemHeight / 2;
+  return Math.min(maxTop, Math.max(0, Math.round(raw)));
+}
+
+export function scrollItemToCenter(
+  container: HTMLElement | null | undefined,
+  item: HTMLElement | null | undefined,
+): void {
+  if (!container || !item) return;
+  if (container.clientHeight > 0) {
+    const cRect = container.getBoundingClientRect();
+    const iRect = item.getBoundingClientRect();
+    container.scrollTop = centerScrollTop({
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+      containerTop: cRect.top,
+      itemTop: iRect.top,
+      itemHeight: iRect.height,
+    });
+    return;
+  }
+  item.scrollIntoView?.({ block: "center" });
+}
+
 /**
  * 状态栏的章内位置。有页码就写「本章 2/8」；滚动没有页，写章内百分比。算不出来就空着。
  */

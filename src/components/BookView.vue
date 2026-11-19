@@ -4,7 +4,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import Icon from "./Icon.vue";
 import { deskApi, type ReadPoint } from "../lib/deskApi";
-import { READ_FONT_MAX, READ_FONT_MIN, READ_LEADING_MAX, READ_LEADING_MIN, READ_LEADING_STEP, READ_MARGIN_MAX, READ_MARGIN_MIN, READ_MARGIN_STEP, bookKeyAction, chapterPlace, chapterSpan, cfiSection, formatDeskLeading, hitOccurrence, matchOffset, nextTocOpen, tocOpenAfterPointer, openFailText, pdfGrabAction, pdfGrabEligible, pdfGrabNudge, pdfSideButtons, progressWriteMs, readerZoomed, readingColumn, textSelected, tocItemPercent, type ReadFlow, type ReadFont } from "../lib/deskShelf";
+import { READ_FONT_MAX, READ_FONT_MIN, READ_LEADING_MAX, READ_LEADING_MIN, READ_LEADING_STEP, READ_MARGIN_MAX, READ_MARGIN_MIN, READ_MARGIN_STEP, activeTocIndex, bookKeyAction, chapterPlace, chapterSpan, cfiSection, formatDeskLeading, hitOccurrence, matchOffset, nextTocOpen, tocOpenAfterPointer, openFailText, pdfGrabAction, pdfGrabEligible, pdfGrabNudge, pdfSideButtons, progressWriteMs, readerZoomed, readingColumn, scrollItemToCenter, textSelected, tocItemPercent, type ReadFlow, type ReadFont } from "../lib/deskShelf";
 import { submittedFindQuery } from "../lib/readerPerf";
 import { bookStem } from "../mobile/shelf";
 import { decodeTxt, txtBook } from "../mobile/reader/txt";
@@ -18,7 +18,7 @@ import { useReadingStore } from "../stores/reading";
 import { useSettingsStore } from "../stores/settings";
 import { useUiStore } from "../stores/ui";
 
-interface TocItem { label?: string; href?: unknown; subitems?: TocItem[] }
+interface TocItem { id?: number; label?: string; href?: unknown; subitems?: TocItem[] }
 interface FoliateView extends HTMLElement {
   open: (book: unknown) => Promise<void>;
   init: (o: { lastLocation?: string; showTextStart?: boolean }) => Promise<void>;
@@ -73,6 +73,7 @@ const opening = ref(true);
 const ready = ref(false);
 const footnote = ref("");
 const tocOpen = ref(false);
+const tocEl = ref<HTMLElement | null>(null);
 const settingsOpen = ref(false);
 const findOpen = ref(false);
 const findInput = ref<HTMLInputElement | null>(null);
@@ -81,8 +82,13 @@ const hits = ref<Hit[]>([]);
 const hitAt = ref(0);
 const finding = ref(false);
 const searched = ref(false);
-const toc = ref<{ label: string; href: string; depth: number; percent: number | null; index: number | null }[]>([]);
+const toc = ref<{ id: number | null; label: string; href: string; depth: number; percent: number | null; index: number | null }[]>([]);
 const chapterHref = ref("");
+const chapterTocId = ref<number | null>(null);
+const currentSection = ref<number | null>(null);
+const currentTocIndex = computed(() =>
+  activeTocIndex(toc.value, { id: chapterTocId.value, href: chapterHref.value, section: currentSection.value }),
+);
 const hint = ref("");
 const zoomSrc = ref("");
 const grabOn = ref(false);
@@ -190,7 +196,7 @@ function chapterPlaceNow(fixedNow: boolean, paged: boolean, section?: { current?
 async function fillToc(node: FoliateView) {
   const items = flatToc(node.book.toc);
   const fractions = node.getSectionFractions?.() ?? [];
-  const out: { label: string; href: string; depth: number; percent: number | null; index: number | null }[] = [];
+  const out: { id: number | null; label: string; href: string; depth: number; percent: number | null; index: number | null }[] = [];
   for (const item of items) {
     let index: number | null = null;
     try {
@@ -206,10 +212,11 @@ async function fillToc(node: FoliateView) {
 
 async function goSection(dir: 1 | -1) {
   if (!view) return;
-  const items = toc.value.filter((item) => item.href);
-  const at = items.findIndex((item) => item.href === chapterHref.value);
+  const at = currentTocIndex.value;
   if (at >= 0) {
-    const next = items[at + dir];
+    let step = at + dir;
+    while (step >= 0 && step < toc.value.length && !toc.value[step].href) step += dir;
+    const next = toc.value[step];
     if (!next) {
       showHint(dir < 0 ? "第一页" : "最后一页");
       return;
@@ -314,9 +321,14 @@ function blocksBookKeys(t: EventTarget | null): boolean {
   return t instanceof Element && !!t.closest("input, textarea, .book-find, .set-pop");
 }
 
-function flatToc(items: TocItem[] = [], depth = 0, out: { label: string; href: string; depth: number }[] = []) {
+function flatToc(items: TocItem[] = [], depth = 0, out: { id: number | null; label: string; href: string; depth: number }[] = []) {
   for (const item of items) {
-    out.push({ label: horizontalPunct((item.label ?? "").trim()) || "（无标题）", href: String(item.href ?? ""), depth });
+    out.push({
+      id: typeof item.id === "number" ? item.id : null,
+      label: horizontalPunct((item.label ?? "").trim()) || "（无标题）",
+      href: String(item.href ?? ""),
+      depth,
+    });
     if (Array.isArray(item.subitems)) flatToc(item.subitems, depth + 1, out);
   }
   return out;
@@ -824,6 +836,24 @@ function onPointerDown(e: MouseEvent) {
   if (footnote.value && !el?.closest(".book-note")) footnote.value = "";
 }
 
+function revealCurrentToc() {
+  const container = tocEl.value;
+  const active = container?.querySelector<HTMLElement>(".toc-item.on");
+  scrollItemToCenter(container, active);
+}
+
+watch(tocOpen, async (open) => {
+  if (!open) return;
+  await nextTick();
+  revealCurrentToc();
+});
+
+watch(currentTocIndex, async () => {
+  if (!tocOpen.value) return;
+  await nextTick();
+  revealCurrentToc();
+});
+
 watch(() => [reading.size, reading.leading, reading.margin, reading.font, reading.readerTheme, tab.value ? reading.bookFlow(tab.value.id, tab.value.fixed) : ""] as const, () => {
   void nextTick(() => applyLayout());
 });
@@ -886,13 +916,15 @@ onMounted(async () => {
       const d = (e as CustomEvent<{
         fraction?: number;
         cfi?: string;
-        tocItem?: { label?: string; href?: string };
+        tocItem?: { id?: number; label?: string; href?: unknown };
         section?: { current?: number; total?: number };
         location?: { current: number; total: number };
       }>).detail;
       const fraction = typeof d.fraction === "number" ? d.fraction : 0;
       const chapter = d.tocItem?.label ? horizontalPunct(d.tocItem.label.trim()) : "";
-      chapterHref.value = d.tocItem?.href ?? "";
+      chapterHref.value = d.tocItem?.href != null ? String(d.tocItem.href) : "";
+      chapterTocId.value = typeof d.tocItem?.id === "number" ? d.tocItem.id : null;
+      currentSection.value = typeof d.section?.current === "number" ? d.section.current : null;
       const fixedNow = node.isFixedLayout;
       const paged = fixedNow || reading.bookFlow(current.id, fixedNow) === "page";
       let page = "";
@@ -1097,8 +1129,8 @@ onBeforeUnmount(() => {
         <img :src="zoomSrc" alt="" />
       </button>
     </div>
-    <aside v-if="tocOpen" class="book-toc" aria-label="目录">
-      <button v-for="(item, i) in toc" :key="i" class="menu-item toc-item" :class="{ on: item.href && item.href === chapterHref }" type="button" :style="{ paddingLeft: `${10 + item.depth * 14}px` }" @click="goChapter(item.href)">
+    <aside v-if="tocOpen" ref="tocEl" class="book-toc" aria-label="目录">
+      <button v-for="(item, i) in toc" :key="i" class="menu-item toc-item" :class="{ on: i === currentTocIndex }" type="button" :style="{ paddingLeft: `${10 + item.depth * 14}px` }" @click="goChapter(item.href)">
         <span class="label">{{ item.label }}</span>
         <span v-if="item.percent != null" class="hint">{{ item.percent }}%</span>
       </button>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { coverColor } from "../mobile/reader/cover";
 import { progressLabel } from "../mobile/shelf";
-import { altName, bookExt, bookKeyAction, booksDirError, cfiSection, chapterPlace, chapterSpan, cloudBlockReason, cloudCoverFace, cloudDeleteNotice, flowOf, isStaleDeleteNotice, hitOccurrence, matchOffset, normalizeDeskLeading, normalizeDeskMargin, migrateDeskLeading, migrateDeskMargin, pdfGrabAction, pdfGrabEligible, nextTocOpen, tocOpenAfterPointer, pdfGrabNudge, pdfSideButtons, PROGRESS_SAVE_MS, statusShowsTurnButtons, progressHandoff, progressWriteMs, quietUploadFailure, readerZoomed, readingColumn, restoreShelf, shelfCoverStyle, shelfIconAction, sortDeskBooks, splitImportNames, textSelected, tocItemPercent, unsupportedMessage } from "./deskShelf";
+import { activeTocIndex, altName, bookExt, bookKeyAction, booksDirError, centerScrollTop, cfiSection, chapterPlace, chapterSpan, cloudBlockReason, cloudCoverFace, cloudDeleteNotice, flowOf, isStaleDeleteNotice, hitOccurrence, matchOffset, normalizeDeskLeading, normalizeDeskMargin, migrateDeskLeading, migrateDeskMargin, pdfGrabAction, pdfGrabEligible, nextTocOpen, tocOpenAfterPointer, pdfGrabNudge, pdfSideButtons, PROGRESS_SAVE_MS, statusShowsTurnButtons, progressHandoff, progressWriteMs, quietUploadFailure, readerZoomed, readingColumn, restoreShelf, scrollItemToCenter, shelfCoverStyle, shelfIconAction, sortDeskBooks, splitImportNames, textSelected, tocItemPercent, unsupportedMessage } from "./deskShelf";
 import { preOpenFixed } from "../reader/probeBook";
 
 const book = (id: string, addedMs: number) => ({ id, name: `${id}.epub`, addedMs });
@@ -341,5 +341,79 @@ describe("换书时的进度上传", () => {
   it("没配 WebDAV 就不排队，配了就按书串行", () => {
     expect(progressHandoff(false)).toBe("skip");
     expect(progressHandoff(true)).toBe("queue");
+  });
+});
+
+describe("目录打开时定位当前章节", () => {
+  const toc = [
+    { id: 0, href: "v1.xhtml", index: 0 },
+    { id: 1, href: "v1.xhtml", index: 0 },
+    { id: 2, href: "ch02.xhtml", index: 1 },
+    { id: 3, href: "ch19.xhtml", index: 18 },
+  ];
+
+  it("卷标题与首章共用同一个 href 时，按 id 落到正在读的那一章", () => {
+    expect(activeTocIndex(toc, { id: 1, href: "v1.xhtml", section: 0 })).toBe(1);
+    expect(activeTocIndex(toc, { id: 0, href: "v1.xhtml", section: 0 })).toBe(0);
+    expect(activeTocIndex(toc, { id: null, href: "ch19.xhtml", section: 18 })).toBe(3);
+  });
+
+  it("没有 tocItem 时按当前节号取最近的一章，书前扉页返回 -1", () => {
+    const paged = [
+      { id: 0, href: "p3", index: 3 },
+      { id: 1, href: "p8", index: 8 },
+    ];
+    expect(activeTocIndex(paged, { section: 1 })).toBe(-1);
+    expect(activeTocIndex(paged, { section: 5 })).toBe(0);
+    expect(activeTocIndex(paged, { section: 9 })).toBe(1);
+  });
+
+  it("打开目录时把当前项滚到面板正中，并夹在可滚动范围内", () => {
+    expect(centerScrollTop({
+      scrollTop: 0,
+      clientHeight: 700,
+      scrollHeight: 2800,
+      containerTop: 68,
+      itemTop: 68 + 1744,
+      itemHeight: 28,
+    })).toBe(1408);
+    expect(centerScrollTop({
+      scrollTop: 0,
+      clientHeight: 700,
+      scrollHeight: 2800,
+      containerTop: 68,
+      itemTop: 68 + 10,
+      itemHeight: 28,
+    })).toBe(0);
+    expect(centerScrollTop({
+      scrollTop: 500,
+      clientHeight: 700,
+      scrollHeight: 2000,
+      containerTop: 50,
+      itemTop: 50 + 1480,
+      itemHeight: 28,
+    })).toBe(1300);
+  });
+
+  it("scrollItemToCenter 在真实高度下直接写 scrollTop，无布局高度时退回 scrollIntoView", () => {
+    const container = {
+      scrollTop: 0,
+      clientHeight: 400,
+      scrollHeight: 1600,
+      getBoundingClientRect: () => ({ top: 40 }) as DOMRect,
+    } as unknown as HTMLElement;
+    const item = {
+      getBoundingClientRect: () => ({ top: 840, height: 28 }) as DOMRect,
+    } as unknown as HTMLElement;
+    scrollItemToCenter(container, item);
+    expect(container.scrollTop).toBe(614);
+
+    let called = false;
+    const zeroContainer = { clientHeight: 0 } as unknown as HTMLElement;
+    const fallbackItem = {
+      scrollIntoView: () => { called = true; },
+    } as unknown as HTMLElement;
+    scrollItemToCenter(zeroContainer, fallbackItem);
+    expect(called).toBe(true);
   });
 });

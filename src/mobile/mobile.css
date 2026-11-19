@@ -373,6 +373,7 @@ mark { background: var(--hl); color: inherit; font-weight: 600; border-radius: 2
 .ol .l2 { padding-left: 32px; }
 .ol .l3 { padding-left: 48px; color: var(--ink-2); }
 .ol .l4 { padding-left: 64px; color: var(--muted); }
+.ol button.on { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
 .issue { padding: 36px 24px; }
 .issue h2 { font-size: 17px; margin: 10px 0 6px; }
 .issue p { color: var(--ink-2); font-size: 13px; }

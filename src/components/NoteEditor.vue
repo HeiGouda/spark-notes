@@ -12,7 +12,7 @@ import BacklinksPanel from "./BacklinksPanel.vue";
 import Icon from "./Icon.vue";
 import { externalUrl } from "../editor/link";
 import { parseWiki } from "../editor/wikilink";
-import { goToHeading, goToText, type Heading } from "../editor/navigate";
+import { goToHeading, goToText, scrolledHeadingIndex, type Heading } from "../editor/navigate";
 import { contentCandidates, linkCandidates, linkDisplay, resolveLink } from "../lib/links";
 import { DOC_LABEL } from "../lib/doctype";
 import { isBookPath } from "../lib/book";
@@ -51,9 +51,43 @@ let applyingDisk = false;
 let baseline: string | null = null;
 let cachedWords = 0;
 let cachedHeadings: Heading[] = [];
+let localReadingHeading: number | null = null;
+let scrollSpyRaf = 0;
+let cursorLockRaf1 = 0;
+let cursorLockRaf2 = 0;
+let cursorScrollLocked = false;
 let boundPath = "";
 /** 这次切换是跳到搜索命中或标题，不要再用上次的滚动位置盖掉 */
 let revealed = false;
+
+function lockCursorScroll() {
+  cursorScrollLocked = true;
+  cancelAnimationFrame(cursorLockRaf1);
+  cancelAnimationFrame(cursorLockRaf2);
+  cursorLockRaf1 = requestAnimationFrame(() => {
+    cursorLockRaf2 = requestAnimationFrame(() => {
+      cursorScrollLocked = false;
+    });
+  });
+}
+
+function computeReadingHeading(): number | null {
+  const el = scroller.value;
+  if (!el || !editor || !cachedHeadings.length) return null;
+  return editor.action((ctx) => {
+    const view = ctx.get(editorViewCtx);
+    const viewportTop = el.getBoundingClientRect().top;
+    return scrolledHeadingIndex(
+      cachedHeadings.length,
+      (i) => {
+        const dom = view.nodeDOM(cachedHeadings[i].pos);
+        return dom instanceof HTMLElement ? dom.getBoundingClientRect().top : null;
+      },
+      viewportTop,
+      cachedHeadings[0].pos === 0,
+    );
+  });
+}
 
 function isCurrent() {
   return tabs.activePath === props.tab.path;
@@ -141,6 +175,7 @@ function claim() {
   editorStore.attach(editor, props.tab.path, flush);
   editorStore.words = cachedWords;
   editorStore.headings = cachedHeadings;
+  editorStore.readingHeading = localReadingHeading;
   editor.action((ctx) => {
     const view = ctx.get(editorViewCtx);
     view.dispatch(view.state.tr.setMeta("addToHistory", false));
@@ -200,12 +235,17 @@ async function mountEditor(markdown: string) {
       markdown,
       onChange: accept,
       onCursor: (info) => {
+        if (info.moved) {
+          localReadingHeading = null;
+          lockCursorScroll();
+        }
         if (!isCurrent()) return;
         editorStore.block = info.block;
         editorStore.marks = info.marks;
         editorStore.line = info.line;
         editorStore.col = info.col;
         editorStore.cursor = info.pos;
+        if (info.moved) editorStore.readingHeading = null;
       },
       onWords: (n) => {
         cachedWords = n;
@@ -213,7 +253,13 @@ async function mountEditor(markdown: string) {
       },
       onOutline: (h) => {
         cachedHeadings = h;
-        if (isCurrent()) editorStore.headings = h;
+        if (localReadingHeading !== null || (scroller.value?.scrollTop ?? 0) > 0) {
+          localReadingHeading = computeReadingHeading();
+        }
+        if (isCurrent()) {
+          editorStore.headings = h;
+          editorStore.readingHeading = localReadingHeading;
+        }
       },
       onDocChange: () => {
         if (isCurrent()) editorStore.docVersion++;
@@ -463,6 +509,14 @@ function onScroll() {
   if (!el) return;
   showTop.value = el.scrollTop > el.clientHeight;
   scrollMemory.set(props.tab.path, el.scrollTop);
+  if (cursorScrollLocked || applyingDisk) return;
+  if (scrollSpyRaf) return;
+  scrollSpyRaf = requestAnimationFrame(() => {
+    scrollSpyRaf = 0;
+    if (destroyed || cursorScrollLocked || !editor || !cachedHeadings.length) return;
+    localReadingHeading = computeReadingHeading();
+    if (isCurrent()) editorStore.readingHeading = localReadingHeading;
+  });
 }
 
 function toTop() {
@@ -485,6 +539,9 @@ function onWheel(e: WheelEvent) {
 
 onBeforeUnmount(() => {
   clearTimeout(hintTimer);
+  cancelAnimationFrame(scrollSpyRaf);
+  cancelAnimationFrame(cursorLockRaf1);
+  cancelAnimationFrame(cursorLockRaf2);
   destroyed = true;
   mountId++;
   const top = scroller.value?.scrollTop;

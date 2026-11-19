@@ -5,6 +5,7 @@ import TreeRows from "./TreeRows.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
 import { tipFor } from "../lib/commands";
 import { dirOf } from "../lib/api";
+import { scrollItemToCenter } from "../lib/deskShelf";
 import { newItems } from "../lib/newMenu";
 import { dragging, dropTarget, endDrag } from "../lib/treeDrag";
 import { useVaultStore } from "../stores/vault";
@@ -127,12 +128,26 @@ async function onBlankDrop(e: DragEvent) {
   if (from) await vault.move(from, "");
 }
 
-/** 当前笔记在树中自动定位 */
+/** 当前笔记在树中自动定位：打开侧栏或切回文件视图时居中定位，已在文件视图内切换时保持可见 */
+async function centerActiveRow() {
+  await nextTick();
+  const active = treeEl.value?.querySelector<HTMLElement>(".row.is-active");
+  scrollItemToCenter(treeEl.value, active);
+}
+
+onMounted(() => {
+  if (ui.view === "files") void centerActiveRow();
+});
+
 watch(
-  () => tabs.activePath,
-  async () => {
-    await nextTick();
-    treeEl.value?.querySelector(".row.is-active")?.scrollIntoView({ block: "nearest" });
+  () => [tabs.activePath, ui.view] as const,
+  ([_path, view], prev) => {
+    if (view !== "files") return;
+    if (!prev || prev[1] !== "files") {
+      void centerActiveRow();
+      return;
+    }
+    void nextTick(() => treeEl.value?.querySelector(".row.is-active")?.scrollIntoView({ block: "nearest" }));
   },
 );
 

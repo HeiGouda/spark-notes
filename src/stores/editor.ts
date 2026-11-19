@@ -26,7 +26,11 @@ export const useEditorStore = defineStore("editor", () => {
   const headings = shallowRef<Heading[]>([]);
   /** 光标位置（文档坐标），用于大纲高亮当前章节 */
   const cursor = ref(0);
-  const currentHeading = computed(() => currentHeadingIndex(headings.value, cursor.value));
+  /** 滚动阅读时视口所在的章节下标；光标移动或跳转后清回 null，改看光标位置 */
+  const readingHeading = ref<number | null>(null);
+  const currentHeading = computed(() =>
+    readingHeading.value !== null ? readingHeading.value : currentHeadingIndex(headings.value, cursor.value),
+  );
   /** 立即把编辑器里的最新内容同步到标签页（跳过监听器的防抖） */
   let pullFn: (() => void) | null = null;
   /** 每个已挂载的笔记编辑器各有一份，切走后仍能按路径把未同步的内容收回来 */
@@ -57,6 +61,7 @@ export const useEditorStore = defineStore("editor", () => {
     block.value = "正文";
     headings.value = [];
     cursor.value = 0;
+    readingHeading.value = null;
   }
 
   function pull(notePath?: string) {
@@ -78,5 +83,5 @@ export const useEditorStore = defineStore("editor", () => {
     });
   }
 
-  return { editor, path, block, marks, line, col, words, docVersion, headings, cursor, currentHeading, attach, detach, bind, unbind, pull, selectionText };
+  return { editor, path, block, marks, line, col, words, docVersion, headings, cursor, readingHeading, currentHeading, attach, detach, bind, unbind, pull, selectionText };
 });

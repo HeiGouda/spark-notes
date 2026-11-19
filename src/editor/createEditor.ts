@@ -35,6 +35,8 @@ export interface CursorInfo {
   line: number;
   col: number;
   pos: number;
+  /** 选区实际发生了移动或显式跳转（空事务同步时不置为 true） */
+  moved?: boolean;
 }
 
 export interface EditorOptions {
@@ -186,8 +188,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
   let wordTimer = 0;
   let lastDoc: Node | null = null;
-  const report = (state: EditorState) => {
-    opts.onCursor(cursorInfo(state));
+  let forceJump = false;
+  const report = (state: EditorState, moved: boolean) => {
+    opts.onCursor({ ...cursorInfo(state), moved });
     if (state.doc === lastDoc) return;
     lastDoc = state.doc;
     opts.onDocChange?.();
@@ -198,9 +201,23 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     }, 150);
   };
   const cursorPlugin = $prose(() => new Plugin({
+    state: {
+      init: () => null,
+      apply: (tr) => {
+        if (tr.getMeta("spark-goto")) forceJump = true;
+        return null;
+      },
+    },
     view: (view) => {
-      report(view.state);
-      return { update: (v) => report(v.state), destroy: () => clearTimeout(wordTimer) };
+      report(view.state, false);
+      return {
+        update: (v, prev) => {
+          const moved = forceJump || !v.state.selection.eq(prev.selection);
+          forceJump = false;
+          report(v.state, moved);
+        },
+        destroy: () => clearTimeout(wordTimer),
+      };
     },
   }));
 

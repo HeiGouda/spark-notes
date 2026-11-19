@@ -28,6 +28,42 @@ export function currentHeadingIndex(headings: Heading[], cursor: number): number
   return idx;
 }
 
+/**
+ * 滚动阅读时视口所在的章节：视口上沿（含留白阈值）已滚过的最后一个标题。
+ * 尚未滚过第一个标题时，若正文开头就是第一个标题则返回 0，否则返回 -1（前言区）。
+ */
+export function scrolledHeadingIndex(
+  count: number,
+  topAt: (index: number) => number | null,
+  viewportTop: number,
+  firstHeadingAtStart = false,
+  thresholdOffset = 48,
+): number {
+  if (count <= 0) return -1;
+  const line = viewportTop + thresholdOffset;
+  let lo = 0;
+  let hi = count - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const top = topAt(mid);
+    if (top == null) {
+      for (let i = 0; i < count; i++) {
+        const t = topAt(i);
+        if (t != null && t <= line) ans = i;
+      }
+      return ans >= 0 ? ans : (firstHeadingAtStart ? 0 : -1);
+    }
+    if (top <= line) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? ans : (firstHeadingAtStart ? 0 : -1);
+}
+
 /** 把光标放到 pos 处的块内，并把该块滚动到可视区域顶部 */
 export function goTo(editor: Editor, pos: number, to?: number): void {
   editor.action((ctx) => {
@@ -38,7 +74,7 @@ export function goTo(editor: Editor, pos: number, to?: number): void {
       to !== undefined
         ? TextSelection.create(doc, from, Math.min(to, doc.content.size))
         : TextSelection.near(doc.resolve(Math.min(from + 1, doc.content.size)));
-    view.dispatch(view.state.tr.setSelection(sel));
+    view.dispatch(view.state.tr.setSelection(sel).setMeta("spark-goto", true));
     view.focus();
     const dom = view.domAtPos(sel.from).node;
     const el = dom instanceof HTMLElement ? dom : dom.parentElement;

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useEditorStore } from "../stores/editor";
 import { goTo } from "../editor/navigate";
+import { scrollItemToCenter } from "../lib/deskShelf";
 
 const editor = useEditorStore();
 /** 缩进和字号都以最浅的标题级别为基准 */
@@ -9,13 +10,40 @@ const minLevel = computed(() => Math.min(...editor.headings.map((h) => h.level),
 const list = ref<HTMLElement | null>(null);
 
 function go(pos: number) {
-  if (editor.editor) goTo(editor.editor, pos);
+  if (!editor.editor) return;
+  editor.readingHeading = null;
+  goTo(editor.editor, pos);
 }
 
-/** 当前所在章节随光标变化时，保持它在可见范围内 */
+async function centerCurrent() {
+  await nextTick();
+  const i = editor.currentHeading;
+  if (i < 0) return;
+  const row = list.value?.children[i] as HTMLElement | undefined;
+  scrollItemToCenter(list.value, row);
+}
+
+onMounted(centerCurrent);
+
+watch(
+  () => editor.path,
+  () => void centerCurrent(),
+);
+
+watch(
+  () => editor.headings,
+  (headings, prev) => {
+    if (headings.length && (!prev || !prev.length) && (list.value?.scrollTop ?? 0) === 0) {
+      void centerCurrent();
+    }
+  },
+);
+
+/** 当前所在章节随阅读或光标变化时，保持它在可见范围内 */
 watch(
   () => editor.currentHeading,
   async (i) => {
+    if (i < 0) return;
     await nextTick();
     const row = list.value?.children[i] as HTMLElement | undefined;
     row?.scrollIntoView({ block: "nearest" });

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Backlink, type TreeNode } from "../../lib/api";
+import { scrollItemToCenter } from "../../lib/deskShelf";
+import { scrolledHeadingIndex } from "../../editor/navigate";
 import Icon from "../Icon.vue";
 import ReaderSettings from "../ReaderSettings.vue";
 import SheetStrip from "../SheetStrip.vue";
@@ -19,7 +21,10 @@ import { back, close, currentOverlay, open, openDoc, toast } from "../nav";
 const props = defineProps<{ path: string; heading?: string }>();
 const store = useMobile();
 const doc = ref<Rendered | null>(null);
+const scrollEl = ref<HTMLElement | null>(null);
 const bodyEl = ref<HTMLElement | null>(null);
+const outlineSheetEl = ref<HTMLElement | null>(null);
+const activeHeading = ref(-1);
 const error = ref("");
 const backlinks = ref<Backlink[]>([]);
 // 表格簿里的表，顶部标题是簿名
@@ -103,6 +108,33 @@ function jump(id: string) {
   close();
   document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
+
+function updateActiveHeading() {
+  const headings = doc.value?.headings;
+  const scroller = scrollEl.value;
+  if (!headings?.length || !scroller) {
+    activeHeading.value = -1;
+    return;
+  }
+  const viewportTop = scroller.getBoundingClientRect().top;
+  const firstAtStart = bodyEl.value?.firstElementChild?.id === headings[0].id;
+  activeHeading.value = scrolledHeadingIndex(
+    headings.length,
+    (i) => document.getElementById(headings[i].id)?.getBoundingClientRect().top ?? null,
+    viewportTop,
+    firstAtStart,
+  );
+}
+
+watch(
+  () => currentOverlay.value?.t === "outline",
+  async (openNow) => {
+    if (!openNow) return;
+    updateActiveHeading();
+    await nextTick();
+    scrollItemToCenter(outlineSheetEl.value, outlineSheetEl.value?.querySelector<HTMLElement>(".ol button.on"));
+  },
+);
 </script>
 
 <template>
@@ -114,7 +146,7 @@ function jump(id: string) {
       <button class="ib" title="大纲" :disabled="!doc?.headings.length" @click="open({ t: 'outline' })"><Icon name="outline" /></button>
       <button class="ib" title="阅读设置" @click="open({ t: 'readset' })"><Icon name="aa" /></button>
     </div>
-    <div class="scroll">
+    <div ref="scrollEl" class="scroll">
       <div v-if="error" class="m-empty">{{ error }}</div>
       <article v-else-if="doc" class="read">
         <div class="read-meta">
@@ -135,11 +167,11 @@ function jump(id: string) {
     <template v-if="currentOverlay?.t === 'outline' && doc">
       <div class="m-ovl">
         <div class="mask" @click="close()"></div>
-        <div class="sheet">
+        <div ref="outlineSheetEl" class="sheet">
           <div class="grab"></div>
           <h2>大纲</h2>
           <div class="ol">
-            <button v-for="h in doc.headings" :key="h.id" :class="`l${Math.min(h.level, 4)}`" @click="jump(h.id)">{{ h.text }}</button>
+            <button v-for="(h, i) in doc.headings" :key="h.id" :class="[`l${Math.min(h.level, 4)}`, { on: i === activeHeading }]" @click="jump(h.id)">{{ h.text }}</button>
           </div>
         </div>
       </div>

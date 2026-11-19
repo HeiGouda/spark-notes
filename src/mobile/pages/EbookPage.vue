@@ -13,6 +13,7 @@ import { selectionFits, type SelBox } from "../reader/selection";
 import { LEADING, READER_THEMES, isReaderFont, readerCss, tocDepth, type ReaderFont, type ReaderTheme } from "../reader/style";
 import serifFont from "../fonts/NotoSerifSC-Regular-gb2312.woff2?url";
 import kaiFont from "../fonts/LXGWWenKai-Regular-gb2312.woff2?url";
+import { scrollItemToCenter } from "../../lib/deskShelf";
 import { isDarkTheme } from "../../lib/themes";
 import { timeLabel } from "../browse";
 import { useMobile } from "../store";
@@ -42,6 +43,7 @@ const chrome = ref(false);
 const fraction = ref(0);
 const chapter = ref("");
 const chapterHref = ref("");
+const chapterTocId = ref<number | null>(null);
 const title = ref("");
 /** 底部面板：目录 / 搜索 / 笔记 / 书签在同一个面板里 */
 const sheet = ref<"" | "panel" | "settings" | "download">("");
@@ -57,7 +59,7 @@ let seekSerial = 0;
 let seekHandle: { cancel: () => void } | null = null;
 const tab = ref<"toc" | "notes" | "marks" | "search">("toc");
 const openedNoteId = ref<string | null>(null);
-const toc = ref<{ label: string; href: string; depth: number; percent: number | null }[]>([]);
+const toc = ref<{ id: number | null; label: string; href: string; depth: number; percent: number | null }[]>([]);
 const query = ref("");
 /** 搜索框停手一会儿再找，免得每敲一个字就把整本书扫一遍 */
 const searchFor = ref("");
@@ -159,23 +161,23 @@ type FoliateView = HTMLElement & {
     unpeek?: () => void;
   };
 };
-type TocItem = { label?: string; href?: unknown; subitems?: unknown };
+type TocItem = { id?: number; label?: string; href?: unknown; subitems?: unknown };
 
 let view: FoliateView | null = null;
 let readerGone = false;
 let pending: ReadPoint | null = null;
 let saveTimer = 0;
 
-function flatToc(items: TocItem[] = [], depth = 0, out: { label: string; href: string; depth: number }[] = []) {
+function flatToc(items: TocItem[] = [], depth = 0, out: { id: number | null; label: string; href: string; depth: number }[] = []) {
   for (const item of items) {
-    out.push({ label: horizontalPunct((item.label ?? "").trim()), href: String(item.href ?? ""), depth });
+    out.push({ id: typeof item.id === "number" ? item.id : null, label: horizontalPunct((item.label ?? "").trim()), href: String(item.href ?? ""), depth });
     if (Array.isArray(item.subitems)) flatToc(item.subitems as TocItem[], depth + 1, out);
   }
   return out;
 }
 
 /** 目录每一项在全书里的位置（百分比），算不出来时不显示 */
-function withPercent(items: { label: string; href: string; depth: number }[]) {
+function withPercent(items: { id: number | null; label: string; href: string; depth: number }[]) {
   const fractions = view?.getSectionFractions?.() ?? [];
   return items.map((item) => {
     let percent: number | null = null;
@@ -1377,6 +1379,7 @@ function bindNativeCallbacks() {
     if (title?.label) {
       chapter.value = title.label;
       chapterHref.value = title.href;
+      chapterTocId.value = title.id;
     }
     showFoot();
     rememberCfi(index, at);
@@ -2205,6 +2208,7 @@ function startPdf(path: string) {
     if (title?.label) {
       chapter.value = title.label;
       chapterHref.value = title.href;
+      chapterTocId.value = title.id;
     }
     showFoot();
     scheduleSave({ cfi: currentCfi.value, fraction: fraction.value, updatedMs: Date.now(), section: index, charOffset: 0 });
@@ -2324,13 +2328,14 @@ onMounted(async () => {
       else pick.value = { cfi, text, top: 80, left: window.innerWidth / 2, below: true };
     }) as EventListener);
     view.addEventListener("relocate", ((e: Event) => {
-      const d = (e as CustomEvent<{ fraction?: number; cfi?: string; section?: { current?: number }; tocItem?: { label?: string; href?: string }; range?: Range }>).detail;
+      const d = (e as CustomEvent<{ fraction?: number; cfi?: string; section?: { current?: number }; tocItem?: { id?: number; label?: string; href?: unknown }; range?: Range }>).detail;
       // PDF 的页由原生画，网页阅读器停在哪页不算数，也不能拿它覆盖进度
       if (pdfOn.value) return;
       // 进度条已经按全书比例写好目标。还停在目标章时，不用这次回报盖掉它
       if (scrubAnchor?.index !== d.section?.current) fraction.value = d.fraction ?? fraction.value;
       chapter.value = d.tocItem?.label ? horizontalPunct(d.tocItem.label.trim()) : chapter.value;
-      chapterHref.value = d.tocItem?.href ?? chapterHref.value;
+      if (d.tocItem?.href != null) chapterHref.value = String(d.tocItem.href);
+      if (typeof d.tocItem?.id === "number") chapterTocId.value = d.tocItem.id;
       currentCfi.value = d.cfi ?? currentCfi.value;
       let snippet = horizontalPunct(d.range?.toString?.().replace(/\s+/g, " ").trim() ?? "");
       // 一章的第一页开头是章节名，书签摘要和页面笔记的引用里不要它
@@ -2518,6 +2523,7 @@ async function seekBook(next: number): Promise<boolean> {
   const previousFraction = fraction.value;
   const previousChapter = chapter.value;
   const previousHref = chapterHref.value;
+  const previousTocId = chapterTocId.value;
   cancelFoliateSync();
   await foliateFlight;
   fraction.value = bookFractionAt(readingWeightsNow(), place.index, place.within);
@@ -2525,11 +2531,13 @@ async function seekBook(next: number): Promise<boolean> {
   if (title?.label) {
     chapter.value = title.label;
     chapterHref.value = title.href;
+    chapterTocId.value = title.id;
   }
   const revert = () => {
     fraction.value = previousFraction;
     chapter.value = previousChapter;
     chapterHref.value = previousHref;
+    chapterTocId.value = previousTocId;
   };
   if (webChapters.has(place.index)) {
     nativeFollow = true;
@@ -2720,6 +2728,7 @@ async function landNative(target: string) {
   const hit = toc.value.find((item) => item.href === target);
   if (hit?.label) chapter.value = hit.label;
   chapterHref.value = target;
+  chapterTocId.value = hit?.id ?? null;
   if (!chapterJson.has(index)) await pushChapter(index, -1, true);
   else prefetchAround(index);
   try {
@@ -2735,6 +2744,10 @@ async function landNative(target: string) {
 }
 
 const currentTocIndex = computed(() => {
+  if (chapterTocId.value != null) {
+    const byId = toc.value.findIndex((t) => t.id === chapterTocId.value);
+    if (byId >= 0) return byId;
+  }
   const byHref = toc.value.findIndex((t) => t.href === chapterHref.value);
   return byHref >= 0 ? byHref : toc.value.findIndex((t) => t.label === chapter.value);
 });
@@ -2870,6 +2883,7 @@ async function retargetSourceBook(index: number) {
     const label = toc.value[target]?.label;
     if (label) chapter.value = label;
     chapterHref.value = String(target);
+    chapterTocId.value = toc.value[target]?.id ?? null;
   };
   try {
     try {
@@ -2953,14 +2967,14 @@ async function openPanel(which: "toc" | "notes" | "marks" | "search") {
   }
   if (which !== "toc") return;
   await nextTick();
-  tocList.value?.querySelector(".toc-row.on")?.scrollIntoView({ block: "center" });
+  scrollItemToCenter(tocList.value?.parentElement, tocList.value?.querySelector<HTMLElement>(".toc-row.on"));
 }
 
 /**
  * 每一章属于哪条目录：目录项先各解析一次，章节取它前面最近的那条。
  * 不能每次都把整份目录解析一遍，上千章的书搜索时会卡死
  */
-const sectionTitles = shallowRef<{ label: string; href: string }[] | null>(null);
+const sectionTitles = shallowRef<{ id: number | null; label: string; href: string }[] | null>(null);
 let titlesGen = 0;
 watch(toc, () => {
   sectionTitles.value = null;
@@ -2971,7 +2985,7 @@ watch(toc, () => {
 async function buildSectionTitles() {
   const gen = ++titlesGen;
   const count = bookSections().length;
-  const own: ({ label: string; href: string } | undefined)[] = new Array(count);
+  const own: ({ id: number | null; label: string; href: string; depth: number } | undefined)[] = new Array(count);
   for (const item of toc.value) {
     let index: number | undefined;
     try {
@@ -2982,12 +2996,18 @@ async function buildSectionTitles() {
       index = undefined;
     }
     if (gen !== titlesGen) return;
-    if (typeof index === "number" && index >= 0 && index < count && !own[index]) own[index] = { label: item.label, href: item.href };
+    if (typeof index === "number" && index >= 0 && index < count) {
+      const prev = own[index];
+      if (!prev || item.depth > prev.depth) {
+        own[index] = { id: item.id, label: item.label, href: item.href, depth: item.depth };
+      }
+    }
   }
-  const out: { label: string; href: string }[] = [];
-  let last = { label: "", href: "" };
+  const out: { id: number | null; label: string; href: string }[] = [];
+  let last: { id: number | null; label: string; href: string } = { id: null, label: "", href: "" };
   for (let i = 0; i < count; i++) {
-    last = own[i] ?? last;
+    const cur = own[i];
+    if (cur) last = { id: cur.id, label: cur.label, href: cur.href };
     out.push(last);
   }
   sectionTitles.value = out;
@@ -2997,11 +3017,12 @@ async function buildSectionTitles() {
   if (title?.label) {
     chapter.value = title.label;
     chapterHref.value = title.href;
+    chapterTocId.value = title.id;
     showFoot();
   }
 }
 
-function sectionTitle(index: number): { label: string; href: string } | null {
+function sectionTitle(index: number): { id: number | null; label: string; href: string } | null {
   return sectionTitles.value?.[index] ?? null;
 }
 
