@@ -1,5 +1,6 @@
 """笔记柜的路径、回收站和账号校验。不启动服务，也不调用 htpasswd。"""
 
+import base64
 import importlib.util
 import json
 import os
@@ -212,6 +213,57 @@ class CabinetTest(unittest.TestCase):
         self.assertIn("正在登录", cab.account_drop_error("me", "me", existing))
         self.assertIn("最后一个", cab.account_drop_error("only", "ghost", ["only"]))
         self.assertEqual(cab.account_drop_error("phone", "me", existing), "")
+
+    def test_login_page_keeps_the_title_page_copy(self) -> None:
+        page = cab.login_page("", "", "/files/")
+        for text in ("笔记柜", "用同步账号进入你的笔记", "用户名", "密码", "登录", "账号与电脑、手机同步共用"):
+            self.assertIn(text, page)
+        self.assertNotIn("role='alert'", page)
+        self.assertNotIn("@@", page)
+        self.assertIn('method="post"', page)
+        self.assertIn('action="/files/login"', page)
+        self.assertIn('name="next" value="/files/"', page)
+        bad = cab.login_page("账号或密码不对", "a<b", "/files/shelf")
+        self.assertIn("账号或密码不对", bad)
+        self.assertIn("a&lt;b", bad)
+        self.assertNotIn("a<b", bad)
+        self.assertIn('value="/files/shelf"', bad)
+
+    def test_login_form_and_next_stay_local(self) -> None:
+        self.assertEqual(cab.login_form_error("", "x"), "请填写用户名")
+        self.assertEqual(cab.login_form_error("  ", "x"), "请填写用户名")
+        self.assertEqual(cab.login_form_error("lin", ""), "请填写密码")
+        self.assertEqual(cab.login_form_error("lin", "secret"), "")
+        self.assertEqual(cab.login_form_error("a b", "secret"), "账号或密码不对")
+        self.assertEqual(cab.safe_next("/files/shelf"), "/files/shelf")
+        self.assertEqual(cab.safe_next("/files/?lib=工作"), "/files/?lib=工作")
+        self.assertEqual(cab.safe_next("https://evil.test/files/"), "/files/")
+        self.assertEqual(cab.safe_next("//evil.test"), "/files/")
+        self.assertEqual(cab.safe_next("/dav"), "/files/")
+        self.assertEqual(cab.safe_next("/files/login?next=/files/shelf"), "/files/")
+        self.assertTrue(cab.accepts_html("text/html,application/xhtml+xml"))
+        self.assertFalse(cab.accepts_html("*/*"))
+        self.assertFalse(cab.accepts_html(""))
+
+    def test_session_cookie_roundtrip(self) -> None:
+        secret = b"k" * 32
+        now = 1_700_000_000
+        token = cab.issue_session("林", secret, now)
+        self.assertEqual(cab.session_user(token, secret, now + 10), "林")
+        self.assertEqual(cab.session_user(token, secret, now + cab.SESSION_TTL), "林")
+        self.assertEqual(cab.session_user(token, secret, now + cab.SESSION_TTL + 1), "")
+        flipped = token[:-1] + ("a" if token[-1] != "a" else "b")
+        self.assertEqual(cab.session_user(flipped, secret, now), "")
+        self.assertEqual(cab.session_user("", secret, now), "")
+        header = cab.session_cookie(token)
+        self.assertIn("HttpOnly", header)
+        self.assertIn("Secure", header)
+        self.assertIn("SameSite=Strict", header)
+        self.assertIn("Path=/files", header)
+        raw = base64.b64encode("林:secret".encode()).decode()
+        self.assertEqual(cab.basic_pair(f"Basic {raw}"), ("林", "secret"))
+        self.assertEqual(cab.basic_pair("Basic !!!"), ("", ""))
+        self.assertEqual(cab.cookie_value("cabinet=abc; cabinet_session=xyz", "cabinet_session"), "xyz")
 
     def test_passwd_path_matches_deploy(self) -> None:
         conf = (HERE / "webdav.conf").read_text(encoding="utf-8")

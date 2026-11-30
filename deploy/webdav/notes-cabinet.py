@@ -3,8 +3,12 @@
 
 同一地址下，spark/ 的每个子目录是一个库。库内删除移入该库的 .spark-trash。
 账号和 WebDAV 共用 /var/lib/notes-cabinet/webdav.passwd。
+浏览器打开时用登录页；不接受 HTML 的请求仍返回 401。
 """
 
+import base64
+import hashlib
+import hmac
 import html
 import json
 import os
@@ -12,6 +16,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -954,6 +959,287 @@ def delete_password(user: str, path: str | None = None) -> tuple[bool, str]:
     return code == 0, err or "没能删除账号"
 
 
+SESSION_COOKIE = "cabinet_session"
+SESSION_TTL = 14 * 24 * 3600
+
+
+def load_session_secret() -> bytes:
+    key = secrets.token_bytes(32)
+    if os.name != "posix":
+        return key
+    path = Path("/var/lib/notes-cabinet/session.key")
+    try:
+        if path.is_file():
+            data = path.read_bytes()
+            if len(data) >= 32:
+                return data[:32]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(key)
+        os.chmod(path, 0o600)
+    except OSError:
+        return key
+    return key
+
+
+SESSION_SECRET = load_session_secret()
+
+
+def issue_session(user: str, secret: bytes | None = None, now: int | None = None) -> str:
+    key = SESSION_SECRET if secret is None else secret
+    exp = int(time.time() if now is None else now) + SESSION_TTL
+    raw = base64.urlsafe_b64encode(user.encode("utf-8")).decode("ascii").rstrip("=")
+    body = f"{raw}.{exp}"
+    sig = hmac.new(key, body.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def session_user(token: str, secret: bytes | None = None, now: int | None = None) -> str:
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2]:
+        return ""
+    key = SESSION_SECRET if secret is None else secret
+    body = f"{parts[0]}.{parts[1]}"
+    sig = hmac.new(key, body.encode("ascii"), hashlib.sha256).hexdigest()
+    try:
+        if not secrets.compare_digest(sig, parts[2]):
+            return ""
+        exp = int(parts[1])
+    except (TypeError, ValueError):
+        return ""
+    if exp < int(time.time() if now is None else now):
+        return ""
+    try:
+        user = base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    if not user or len(user) > 255 or any(ch in user for ch in " :\r\n"):
+        return ""
+    return user
+
+
+def session_cookie(token: str) -> str:
+    return (
+        f"{SESSION_COOKIE}={token}; Path={PREFIX}; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_TTL}"
+    )
+
+
+def cookie_value(header: str, name: str) -> str:
+    for part in header.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return ""
+
+
+def basic_pair(header: str) -> tuple[str, str]:
+    if not header.startswith("Basic "):
+        return "", ""
+    try:
+        raw = base64.b64decode(header.split(" ", 1)[1]).decode("utf-8")
+        user, password = raw.split(":", 1)
+    except (ValueError, UnicodeDecodeError):
+        return "", ""
+    return user, password
+
+
+def accepts_html(header: str) -> bool:
+    return "text/html" in header.lower()
+
+
+def safe_next(raw: str) -> str:
+    raw = raw.strip()
+    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\n" in raw or "\r" in raw:
+        return PREFIX + "/"
+    parsed = urlparse(raw)
+    if parsed.scheme or parsed.netloc:
+        return PREFIX + "/"
+    path = parsed.path or PREFIX + "/"
+    if path != PREFIX and not path.startswith(PREFIX + "/"):
+        return PREFIX + "/"
+    if path.rstrip("/") == PREFIX + "/login":
+        return PREFIX + "/"
+    return path + (f"?{parsed.query}" if parsed.query else "")
+
+
+def login_form_error(user: str, password: str) -> str:
+    if not user.strip():
+        return "请填写用户名"
+    if user != user.strip() or any(ch in user for ch in " :\r\n"):
+        return "账号或密码不对"
+    if not password:
+        return "请填写密码"
+    return ""
+
+
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录</title>
+<style>
+  :root {
+    --ink: #1a3c42;
+    --muted: #5c7276;
+    --hint: #6e888a;
+    --line: #c5d6d6;
+    --paper: #ffffff;
+    --teal: #2f6f72;
+    --teal-deep: #245e61;
+    --danger: #b42318;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body.gate {
+    min-height: 100vh;
+    color: var(--ink);
+    color-scheme: light;
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    background-color: #e7f3f2;
+    background-image:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 32%),
+      linear-gradient(102deg, #c9e0de 0%, #e7f3f2 48%, #f7fbfb 100%);
+  }
+  .gate-margin {
+    position: fixed;
+    left: max(2rem, 7vw);
+    top: 8vh;
+    bottom: 8vh;
+    width: 1px;
+    background: #6f9e9a;
+  }
+  .gate-block {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: min(40rem, 100%);
+    padding: 6vh 2rem 6vh calc(max(2rem, 7vw) + 2.6rem);
+  }
+  .gate h1 {
+    margin: 0;
+    color: var(--ink);
+    font-family: "Songti SC", "STSong", "SimSun", "Noto Serif SC", "Source Han Serif SC", serif;
+    font-size: clamp(4.4rem, 6.6vw, 6.1rem);
+    font-weight: 600;
+    letter-spacing: 0.045em;
+    line-height: 1.08;
+  }
+  .gate-hair {
+    display: block;
+    width: 3.25rem;
+    height: 1px;
+    margin: 1.15rem 0 0.9rem;
+    background: var(--teal);
+  }
+  .gate-lead {
+    margin: 0 0 1.85rem;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .gate-form { width: 22rem; max-width: 100%; }
+  .gate-field {
+    display: block;
+    margin: 0 0 0.95rem;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .gate-field input {
+    display: block;
+    width: 100%;
+    height: 3rem;
+    margin-top: 0.42rem;
+    padding: 0 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.2;
+  }
+  .gate-form button {
+    appearance: none;
+    width: 100%;
+    height: 3rem;
+    margin-top: 0.35rem;
+    border: 0;
+    border-radius: 2px;
+    background: var(--teal);
+    color: #f7fbfb;
+    cursor: pointer;
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.2;
+  }
+  .gate-form button:hover { background: var(--teal-deep); }
+  .gate-field input:focus-visible,
+  .gate-form button:focus-visible {
+    outline: 2px solid var(--teal);
+    outline-offset: 3px;
+  }
+  .gate-err {
+    margin: 0.7rem 0 0;
+    color: var(--danger);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .gate-hint {
+    margin: 0.75rem 0 0;
+    color: var(--hint);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  @media (max-width: 720px) {
+    .gate-margin { left: 1.1rem; }
+    .gate-block { padding: 4.5rem 1.25rem 3rem 2.4rem; }
+    .gate h1 { font-size: 3.4rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body class="gate">
+<div class="gate-margin" aria-hidden="true"></div>
+<main class="gate-block">
+  <h1>笔记柜</h1>
+  <span class="gate-hair"></span>
+  <p class="gate-lead">用同步账号进入你的笔记</p>
+  <form class="gate-form" method="post" action="@@PREFIX@@/login">
+    <input type="hidden" name="next" value="@@NEXT@@">
+    <label class="gate-field">用户名
+      <input name="user" type="text" autocomplete="username" spellcheck="false" value="@@NAME@@"@@FOCUSU@@>
+    </label>
+    <label class="gate-field">密码
+      <input name="password" type="password" autocomplete="current-password"@@FOCUSP@@>
+    </label>
+    <button type="submit">登录</button>
+    @@ERROR@@
+    <p class="gate-hint">账号与电脑、手机同步共用</p>
+  </form>
+</main>
+</body>
+</html>
+"""
+
+
+def login_page(error: str, user: str, nxt: str) -> str:
+    err = f"<p class='gate-err' role='alert'>{e(error)}</p>" if error else ""
+    user_focus = "" if error else " autofocus"
+    pass_focus = " autofocus" if error else ""
+    return (
+        LOGIN_PAGE.replace("@@PREFIX@@", PREFIX)
+        .replace("@@NEXT@@", e(nxt))
+        .replace("@@NAME@@", e(user))
+        .replace("@@FOCUSU@@", user_focus)
+        .replace("@@FOCUSP@@", pass_focus)
+        .replace("@@ERROR@@", err)
+    )
+
+
 def page(title: str, body: str) -> bytes:
     return PAGE.format(title=e(title), body=body).encode("utf-8")
 
@@ -1633,20 +1919,72 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def require_user(self) -> bool:
-        header = self.headers.get("Authorization", "")
-        user, password = "", ""
-        if header.startswith("Basic "):
-            import base64
+    def signed_in(self) -> bool:
+        user, password = basic_pair(self.headers.get("Authorization", ""))
+        if user and check_password(user, password):
+            self.user = user
+            return True
+        name = session_user(cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE))
+        if name and name in read_users():
+            self.user = name
+            return True
+        return False
 
-            try:
-                raw = base64.b64decode(header.split(" ", 1)[1]).decode("utf-8")
-                user, password = raw.split(":", 1)
-            except (ValueError, UnicodeDecodeError):
-                user, password = "", ""
-            if user and check_password(user, password):
-                self.user = user
-                return True
+    def requested_next(self) -> str:
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or PREFIX
+        if path == PREFIX + "/login":
+            return safe_next(parse_qs(parsed.query).get("next", [""])[0])
+        raw = parsed.path or PREFIX + "/"
+        if parsed.query:
+            raw += "?" + parsed.query
+        return safe_next(raw)
+
+    def send_login(self, error: str, user: str = "", nxt: str | None = None) -> None:
+        target = self.requested_next() if nxt is None else nxt
+        payload = login_page(error, user, target).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self'; style-src 'unsafe-inline'")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def show_login(self) -> None:
+        nxt = self.requested_next()
+        if self.signed_in():
+            self.redirect(nxt)
+            return
+        self.send_login("", "", nxt)
+
+    def submit_login(self) -> None:
+        form = self.read_form() or {}
+        user = form.get("user", [""])[0]
+        password = form.get("password", [""])[0]
+        nxt = safe_next(form.get("next", [""])[0])
+        err = login_form_error(user, password)
+        if not err and not check_password(user, password):
+            err = "账号或密码不对"
+        if err:
+            self.send_login(err, user.strip(), nxt)
+            return
+        self.send_response(303)
+        self.send_header("Location", nxt)
+        self.send_header("Set-Cookie", session_cookie(issue_session(user.strip())))
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def require_user(self) -> bool:
+        if self.signed_in():
+            return True
+        if accepts_html(self.headers.get("Accept", "")):
+            self.send_login("")
+            return False
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="WebDAV"')
         self.send_header("Content-Length", "0")
@@ -1665,6 +2003,9 @@ class Handler(BaseHTTPRequestHandler):
         return shell(self.user, libs, current, view, len(loose_entries(ROOT)), trash_n, main, len(shelf_books(ROOT)))
 
     def do_GET(self) -> None:
+        if (urlparse(self.path).path.rstrip("/") or PREFIX) == PREFIX + "/login":
+            self.show_login()
+            return
         if not self.require_user():
             return
         token = self.cabinet_token()
@@ -1816,6 +2157,9 @@ class Handler(BaseHTTPRequestHandler):
             self.redirect(PREFIX + "/shelf")
 
     def do_POST(self) -> None:
+        if (urlparse(self.path).path.rstrip("/") or PREFIX) == PREFIX + "/login":
+            self.submit_login()
+            return
         if not self.require_user():
             return
         token = self.cabinet_token()

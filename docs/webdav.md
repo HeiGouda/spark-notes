@@ -114,7 +114,7 @@ sudo systemctl status apache2
 sudo journalctl -u notes-cabinet -n 50 --no-pager
 ```
 
-本机检查时，笔记柜应要求登录（401），浏览器入口应跳到 `/files/`：
+本机检查时，不带 `Accept: text/html` 的请求仍应要求登录（401）。浏览器打开会看到登录页，入口应跳到 `/files/`：
 
 ```bash
 curl -sI http://127.0.0.1:8083/files/ | head
