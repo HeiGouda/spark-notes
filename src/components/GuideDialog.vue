@@ -102,7 +102,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <h4>查找替换与一键整理</h4>
             <ul>
               <li>在当前笔记里查找 <Key id="edit.find" />，替换 <Key id="edit.replace" />。</li>
-              <li>一键整理 <Key id="format.tidy" />：自动在中英文之间加空格、统一标点、去掉多余空行等。整理后不满意，按 <Key id="edit.undo" /> 撤销。</li>
+              <li>一键整理 <Key id="format.tidy" />：自动在中英文之间加空格、统一标点、去掉多余空行，并把没排出来的公式和加粗补上。整理后不满意，按 <Key id="edit.undo" /> 撤销。</li>
             </ul>
             <p>想改笔记名，可以直接修改正文顶部的大标题。</p>
           </template>

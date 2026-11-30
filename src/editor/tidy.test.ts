@@ -5,7 +5,7 @@ import { editorViewCtx } from "@milkdown/kit/core";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { undo } from "@milkdown/kit/prose/history";
 import { createEditor, readMarkdown } from "./createEditor";
-import { DEFAULT_TIDY_RULES, describeTidy, fixHeadingLevels, normalizeTidyRules, tidyString, tidyTransaction, type TidyRules } from "./tidy";
+import { DEFAULT_TIDY_RULES, describeTidy, findMarkup, fixHeadingLevels, normalizeTidyRules, tidyString, tidyTransaction, type TidyRules } from "./tidy";
 
 const only = (id: keyof TidyRules): TidyRules =>
   Object.fromEntries(Object.keys(DEFAULT_TIDY_RULES).map((k) => [k, k === id])) as TidyRules;
@@ -41,6 +41,20 @@ describe("文字规则", () => {
   it("全部关闭时不改任何内容", () => {
     const off = normalizeTidyRules(Object.fromEntries(Object.keys(DEFAULT_TIDY_RULES).map((k) => [k, false])));
     expect(tidyString("使用React,ＡＢＣ  ", off)).toBe("使用React,ＡＢＣ  ");
+  });
+
+  it("认出没排出来的公式和加粗，放过金额和三连符号", () => {
+    const spans = (s: string) => findMarkup(s, Array.from(s, () => false)).map((x) => `${x.kind}:${x.value}`);
+    expect(spans("$\\rightarrow$")).toEqual(["math_inline:\\rightarrow"]);
+    expect(spans("\\$\\rightarrow\\$")).toEqual(["math_inline:\\rightarrow"]);
+    expect(spans("$$\\text{合} \\rightarrow$$")).toEqual(["math_display:\\text{合} \\rightarrow"]);
+    expect(spans("$$\\\n\\text{合} \\\n$$")).toEqual(["math_display:\\text{合}"]);
+    expect(spans("\\*\\* 人类：\\*\\*")).toEqual(["strong:人类："]);
+    expect(spans("**人类：**")).toEqual(["strong:人类："]);
+    expect(spans("$100")).toEqual([]);
+    expect(spans("$$$\\rightarrow$$$")).toEqual([]);
+    expect(findMarkup("$\\rightarrow$", Array.from("$\\rightarrow$", () => true))).toEqual([]);
+    expect(spans("价钱 $100，公式 $\\rightarrow$")).toEqual(["math_inline:\\rightarrow"]);
   });
 
   it("读取设置时补齐缺失的规则、忽略非法值", () => {
@@ -130,6 +144,65 @@ describe("在编辑器里整理", () => {
     expect(readMarkdown(e)).toBe("# 一\n\n## 三\n\n### 四\n");
   });
 
+  it("把没排出来的公式和加粗收成格式，代码和金额不动", async () => {
+    const src = [
+      "- 正 \\$\\rightarrow\\$ 反",
+      "",
+      "- \\*\\* 人类：\\*\\* 实践",
+      "",
+      "\\$\\$\\",
+      "\\text{认清现实不足} \\rightarrow \\text{合}\\",
+      "\\$\\$",
+      "",
+      "价钱 $100 不变。行内 `$\\rightarrow$` 保持。",
+      "",
+      "```",
+      "\\$\\rightarrow\\$",
+      "\\*\\*不改\\*\\*",
+      "```",
+      "",
+    ].join("\n");
+    const e = await setup(src);
+    const before = readMarkdown(e);
+    const { counts } = run(e, only("markup"));
+    expect(counts.markup).toBe(3);
+    const md = readMarkdown(e);
+    expect(md).toContain("正 $\\rightarrow$ 反");
+    expect(md).toContain("**人类：** 实践");
+    expect(md).toContain("\\text{认清现实不足} \\rightarrow \\text{合}");
+    expect(md.slice(md.indexOf("价钱"))).toBe(before.slice(before.indexOf("价钱")));
+  });
+
+  it("已经排出来的公式和加粗不再改", async () => {
+    const e = await setup("正 $\\rightarrow$ 反\n\n**人类：** 实践\n");
+    const before = readMarkdown(e);
+    const { counts } = run(e, only("markup"));
+    expect(counts.markup).toBe(0);
+    expect(readMarkdown(e)).toBe(before);
+  });
+
+  it("关掉这条规则时不改公式和加粗", async () => {
+    const src = "正 \\$\\rightarrow\\$ 反\n";
+    const e = await setup(src);
+    const before = readMarkdown(e);
+    const { counts } = run(e, { ...DEFAULT_TIDY_RULES, markup: false });
+    expect(counts.markup).toBe(0);
+    expect(readMarkdown(e)).toBe(before);
+  });
+
+  it("有选区时只补选中的公式", async () => {
+    const e = await setup("甲 \\$\\rightarrow\\$ 乙\n\n丙 \\$\\text{合}\\$ 丁\n");
+    e.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const first = view.state.doc.firstChild!;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 0, first.nodeSize)));
+    });
+    run(e, only("markup"));
+    const md = readMarkdown(e);
+    expect(md).toContain("$\\rightarrow$");
+    expect(md).toContain("\\$\\text{合}\\$");
+  });
+
   it("没有需要整理的地方时不产生改动", async () => {
     const e = await setup("已经很整齐的 English 句子。\n");
     const { total, counts } = run(e);
@@ -140,7 +213,7 @@ describe("在编辑器里整理", () => {
 
 describe("状态栏提示", () => {
   it("按规则列出处数", () => {
-    const counts = { cjkSpacing: 12, cjkPunct: 5, fullwidthAlnum: 0, blankLines: 0, trailingSpace: 0, headingLevels: 0 };
+    const counts = { cjkSpacing: 12, cjkPunct: 5, fullwidthAlnum: 0, blankLines: 0, trailingSpace: 0, headingLevels: 0, markup: 0 };
     expect(describeTidy(counts)).toBe("已整理 17 处：中英文空格 12 处、标点 5 处");
   });
 });

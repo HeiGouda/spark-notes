@@ -1,5 +1,5 @@
 import pangu, { CJK } from "pangu/shared";
-import type { Mark, Node } from "@milkdown/kit/prose/model";
+import { Fragment, type Mark, type Node } from "@milkdown/kit/prose/model";
 import type { EditorState, Transaction } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
 
@@ -11,6 +11,7 @@ export const TIDY_RULES = [
   { id: "blankLines", title: "合并连续的空行", hint: "", label: "空行", default: true },
   { id: "trailingSpace", title: "去掉行尾空格", hint: "", label: "行尾空格", default: true },
   { id: "headingLevels", title: "修正标题跳级", hint: "H1 下面直接是 H3 时改为 H2，会改变结构", label: "标题层级", default: false },
+  { id: "markup", title: "补上没排出来的公式和加粗", hint: "$\\rightarrow$ → 箭头，**文字** → 加粗", label: "公式和加粗", default: true },
 ] as const;
 
 export type TidyRuleId = (typeof TIDY_RULES)[number]["id"];
@@ -212,11 +213,185 @@ export function fixHeadingLevels(levels: number[]): number[] {
   });
 }
 
+/** 正文里没被解析掉的公式或加粗。`\$`、`\*` 和未转义的 `$`、`*` 都认。 */
+interface MarkupSpan {
+  at: number;
+  end: number;
+  kind: "strong" | "math_inline" | "math_display";
+  value: string;
+  /** 取格式时用的字符下标 */
+  sample: number;
+}
+
+const LATEX = /\\[a-zA-Z]+|[_^{}]/;
+
+function nextEscaped(text: string, prot: boolean[], i: number, ch: string): { at: number; end: number } | null {
+  if (i >= text.length || prot[i]) return null;
+  if (text[i] === "\\" && text[i + 1] === ch && !prot[i + 1]) return { at: i, end: i + 2 };
+  if (text[i] === ch) return { at: i, end: i + 1 };
+  return null;
+}
+
+function skipRun(text: string, prot: boolean[], i: number, ch: string): number {
+  let end = i;
+  while (true) {
+    const n = nextEscaped(text, prot, end, ch);
+    if (!n || n.at !== end) return end;
+    end = n.end;
+  }
+}
+
+function tokensOf(text: string, prot: boolean[], ch: string): { at: number; end: number }[] {
+  const out: { at: number; end: number }[] = [];
+  for (let i = 0; i < text.length; ) {
+    const a = nextEscaped(text, prot, i, ch);
+    if (!a) {
+      i++;
+      continue;
+    }
+    out.push(a);
+    i = a.end;
+  }
+  return out;
+}
+
+/** 相邻两个合成 `$$`，单独一个是 `$`。三个及以上整段跳过，避免把 `$$$` 拆开。 */
+function groupDollars(parts: { at: number; end: number }[]): { at: number; end: number; size: 1 | 2 }[] {
+  const out: { at: number; end: number; size: 1 | 2 }[] = [];
+  for (let i = 0; i < parts.length; ) {
+    const a = parts[i];
+    const b = parts[i + 1];
+    const c = parts[i + 2];
+    if (b && b.at === a.end && c && c.at === b.end) {
+      let k = i;
+      while (k + 1 < parts.length && parts[k + 1].at === parts[k].end) k++;
+      i = k + 1;
+      continue;
+    }
+    if (b && b.at === a.end) {
+      out.push({ at: a.at, end: b.end, size: 2 });
+      i += 2;
+      continue;
+    }
+    out.push({ at: a.at, end: a.end, size: 1 });
+    i++;
+  }
+  return out;
+}
+
+/** 连续两个星号是一对加粗定界符，三个及以上整段跳过。 */
+function fences(text: string, prot: boolean[], ch: string): { at: number; end: number }[] {
+  const out: { at: number; end: number }[] = [];
+  for (let i = 0; i < text.length; ) {
+    const a = nextEscaped(text, prot, i, ch);
+    if (!a) {
+      i++;
+      continue;
+    }
+    const b = nextEscaped(text, prot, a.end, ch);
+    if (!b || b.at !== a.end) {
+      i = a.end;
+      continue;
+    }
+    const c = nextEscaped(text, prot, b.end, ch);
+    if (c && c.at === b.end) {
+      i = skipRun(text, prot, c.end, ch);
+      continue;
+    }
+    out.push({ at: a.at, end: b.end });
+    i = b.end;
+  }
+  return out;
+}
+
+function innerBlocked(text: string, prot: boolean[], from: number, to: number, allowBreak: boolean): boolean {
+  for (let i = from; i < to; i++) {
+    if (text[i] === OBJECT_CHAR) return true;
+    if (prot[i] && !(allowBreak && text[i] === BREAK_CHAR)) return true;
+  }
+  return false;
+}
+
+function cleanLatex(raw: string): string {
+  const lines = raw.split(BREAK_CHAR).map((line) => {
+    let s = line.trim();
+    if (s.endsWith("\\\\")) return s;
+    if (s.endsWith("\\")) s = s.slice(0, -1).trimEnd();
+    return s;
+  });
+  return lines.filter((s) => s.length > 0).join(" ");
+}
+
+function coversBlock(text: string, at: number, end: number): boolean {
+  return text.slice(0, at).trim() === "" && text.slice(end).trim() === "";
+}
+
+function firstInk(text: string, from: number, to: number): number {
+  for (let i = from; i < to; i++) if (text[i] !== " " && text[i] !== "\t") return i;
+  return from;
+}
+
+function overlaps(spans: { at: number; end: number }[], at: number, end: number): boolean {
+  return spans.some((s) => at < s.end && end > s.at);
+}
+
+/** 找出一段文字里没排出来的公式和加粗。代码和占位符所在的字符不参与。 */
+export function findMarkup(text: string, prot: boolean[]): MarkupSpan[] {
+  const spans: MarkupSpan[] = [];
+  const grouped = groupDollars(tokensOf(text, prot, "$"));
+  const doubles = grouped.filter((f) => f.size === 2);
+  let i = 0;
+  while (i < doubles.length) {
+    const open = doubles[i];
+    const close = doubles[i + 1];
+    const raw = close ? text.slice(open.end, close.at) : "";
+    const value = close ? cleanLatex(raw) : "";
+    if (close && !innerBlocked(text, prot, open.end, close.at, true) && value && value.length <= 800 && LATEX.test(value)) {
+      spans.push({ at: open.at, end: close.end, kind: "math_display", value, sample: firstInk(text, open.end, close.at) });
+      i += 2;
+    } else i++;
+  }
+  const singles = grouped.filter((f) => f.size === 1 && !overlaps(spans, f.at, f.end));
+  let k = 0;
+  while (k < singles.length) {
+    const open = singles[k];
+    const close = singles[k + 1];
+    const raw = close ? text.slice(open.end, close.at) : "";
+    const value = close ? raw.trim() : "";
+    if (close && !raw.includes(BREAK_CHAR) && !innerBlocked(text, prot, open.end, close.at, false) && value && value.length <= 300 && LATEX.test(value)) {
+      spans.push({ at: open.at, end: close.end, kind: "math_inline", value, sample: firstInk(text, open.end, close.at) });
+      k += 2;
+    } else k++;
+  }
+
+  const stars = fences(text, prot, "*");
+  let j = 0;
+  while (j < stars.length) {
+    const open = stars[j];
+    const close = stars[j + 1];
+    if (!close || overlaps(spans, open.at, close.end)) {
+      j++;
+      continue;
+    }
+    const raw = text.slice(open.end, close.at);
+    const value = raw.trim();
+    if (raw.includes(BREAK_CHAR) || innerBlocked(text, prot, open.end, close.at, false) || !value || value.length > 120) {
+      j++;
+      continue;
+    }
+    spans.push({ at: open.at, end: close.end, kind: "strong", value, sample: firstInk(text, open.end, close.at) });
+    j += 2;
+  }
+  return spans;
+}
+
 interface DocEdit {
   at: number;
   del: number;
   insert: string;
   marks: readonly Mark[];
+  /** 用整段节点替换，公式块用 */
+  node?: Node;
 }
 
 function flatten(block: Node): { text: string; prot: boolean[]; marks: (readonly Mark[])[] } {
@@ -277,7 +452,36 @@ export function tidyTransaction(state: EditorState, rules: TidyRules): { tr: Tra
     if (node.type.spec.code) return false;
     const { text, prot, marks } = flatten(node);
     const base = pos + 1;
-    for (const e of planText(text, prot, rules)) {
+    const markup = rules.markup ? findMarkup(text, prot) : [];
+    const blockSpan = markup.length === 1 && markup[0].kind === "math_display" && coversBlock(text, markup[0].at, markup[0].end) ? markup[0] : null;
+    if (blockSpan && node.type.name === "paragraph") {
+      const block = schema.nodes.math_block?.create({ value: blockSpan.value });
+      const $pos = doc.resolve(pos);
+      if (block && pos >= from && pos + node.nodeSize <= to && $pos.parent.canReplace($pos.index(), $pos.index() + 1, Fragment.from(block))) {
+        edits.push({ at: pos, del: node.nodeSize, insert: "", marks: [], node: block });
+        counts.markup++;
+        return false;
+      }
+    }
+    const mask = prot.slice();
+    for (const span of markup) {
+      const at = base + span.at;
+      const end = base + span.end;
+      if (at < from || end > to) continue;
+      if (span.kind === "strong") {
+        const strong = schema.marks.strong;
+        if (!strong) continue;
+        const kept = (marks[span.sample] ?? []).filter((m) => m.type !== strong);
+        edits.push({ at, del: span.end - span.at, insert: span.value, marks: strong.create().addToSet(kept) });
+      } else {
+        const type = schema.nodes[span.kind];
+        if (!type) continue;
+        edits.push({ at, del: span.end - span.at, insert: "", marks: [], node: type.create({ value: span.value }) });
+      }
+      for (let n = span.at; n < span.end; n++) mask[n] = true;
+      counts.markup++;
+    }
+    for (const e of planText(text, mask, rules)) {
       const at = base + e.at;
       if (at < from || at + e.del > to) continue;
       // 替换沿用原字符的格式；插入的空格只带前后共有的格式（例如不进入行内代码）
@@ -292,7 +496,8 @@ export function tidyTransaction(state: EditorState, rules: TidyRules): { tr: Tra
 
   const tr = closeHistory(state.tr);
   for (const e of sortEdits(edits)) {
-    if (e.insert && e.del) tr.replaceWith(e.at, e.at + e.del, schema.text(e.insert, e.marks));
+    if (e.node) tr.replaceWith(e.at, e.at + e.del, e.node);
+    else if (e.insert && e.del) tr.replaceWith(e.at, e.at + e.del, schema.text(e.insert, e.marks));
     else if (e.insert) tr.insert(e.at, schema.text(e.insert, e.marks));
     else tr.delete(e.at, e.at + e.del);
   }
