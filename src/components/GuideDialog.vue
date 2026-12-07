@@ -166,7 +166,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
               <li>点标题栏右侧的月亮 / 太阳图标，在上次使用的浅色主题和深色主题之间切换。</li>
               <li>在菜单“视图”里可以隐藏侧栏、格式工具栏和状态栏，获得更干净的写作界面。</li>
               <li>按 <Key id="view.hideChrome" /> 一次隐藏标题栏、侧栏、工具栏和状态栏，再按一次恢复。这时窗口没有阴影，也可以缩到任意大小。背景透明度在 <a href="#" @click.prevent="openSettings('look')">设置 → 外观</a> 里调。这条快捷键可以在快捷键设置里修改。</li>
-              <li>按 <Key id="app.boss" /> 把整个窗口藏起来，任务栏里的按钮也一起消失，再按一次恢复。窗口没有焦点时也生效，快捷键同样可以修改。</li>
+              <li>按 <Key id="app.boss" /> 把所有窗口藏起来，任务栏里的按钮也一起消失，再按一次全部恢复。窗口没有焦点时也生效，快捷键同样可以修改。</li>
               <li>界面缩放在 <a href="#" @click.prevent="openSettings('look')">设置 → 外观</a> 里修改；正文的字体、字号、行高和宽度在 <a href="#" @click.prevent="openSettings('editor')">设置 → 编辑器</a> 里修改。</li>
               <li>在笔记里按住 {{ isMac ? "Cmd" : "Ctrl" }} 滚动鼠标滚轮可以直接调整正文字号；正文宽度可以切换为“自适应”，铺满整个编辑区。</li>
             </ul>

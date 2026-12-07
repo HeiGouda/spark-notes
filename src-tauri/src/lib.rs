@@ -1,4 +1,5 @@
 mod ai;
+mod boss;
 mod archive;
 mod book;
 mod booksource;
@@ -900,7 +901,8 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(IndexState::default())
         .manage(watch::WatchState::default())
-        .manage(ai::AiState::default());
+        .manage(ai::AiState::default())
+        .manage(boss::BossState::default());
     // 插件在安卓上是空实现，老板键只给桌面
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -919,6 +921,9 @@ pub fn run() {
     });
     builder
         .invoke_handler(tauri::generate_handler![
+            boss::boss_set_armed,
+            boss::boss_toggle,
+            boss::boss_reveal,
             vault_scan,
             vault_watch,
             index_sync,

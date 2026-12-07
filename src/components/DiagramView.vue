@@ -318,7 +318,6 @@ onBeforeUnmount(() => diagram.detach(handle));
       @zoom="setZoom"
       @collapse="setCollapsed"
       @stats="onStats"
-      @ai-generate="mindGen.openDialog({ kind: 'inplace', path: tab.path })"
     >
       <template #bar-end>
         <button class="dbtn" :class="{ 'is-active': ui.findOpen }" :title="tipFor('查找与替换', 'edit.find')" @mousedown.prevent @click="openFind"><Icon name="search" sm />查找</button>
