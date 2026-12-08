@@ -7,6 +7,7 @@ import { useNoticeStore } from "../stores/notice";
 import { useReadingStore } from "../stores/reading";
 import { useDiagramStore } from "../stores/diagram";
 import { DOC_LABEL } from "../lib/doctype";
+import { imageStatus } from "../lib/imageFile";
 import { READER_THEMES, readerChromeVars } from "../mobile/reader/style";
 
 const editorStore = useEditorStore();
@@ -43,7 +44,11 @@ const saveText = computed(() => {
         <span class="sb">{{ reading.readStatus.percent }}</span>
       </template>
     </template>
-    <template v-else-if="tabs.active && tabs.active.kind !== 'note'">
+    <template v-else-if="tabs.active?.kind === 'image'">
+      <span v-if="imageStatus && imageStatus.path === tabs.active.path" class="sb">{{ imageStatus.w }} × {{ imageStatus.h }}</span>
+      <span v-if="imageStatus && imageStatus.path === tabs.active.path" class="sb">{{ Math.round(imageStatus.scale * 100) }}%</span>
+    </template>
+    <template v-else-if="tabs.active && (tabs.active.kind === 'mind' || tabs.active.kind === 'flow')">
       <span class="sb">{{ DOC_LABEL[tabs.active.kind] }}</span>
       <span class="sb">{{ diagram.nodes }} 个节点<template v-if="tabs.active.kind === 'flow'"> · {{ diagram.edges }} 条连线</template><template v-if="diagram.selected > 1"> · 已选中 {{ diagram.selected }} 个</template></span>
       <span class="sb">{{ Math.round(diagram.zoom * 100) }}%</span>

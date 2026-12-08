@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { aiMindDoc, useMindGenStore } from "../stores/mindGen";
 import { useFlowGenStore } from "../stores/flowGen";
 import { parseAiFlow } from "../diagram/flowGen";
-import { docName } from "../lib/doctype";
+import { docName, type DocKind } from "../lib/doctype";
 import { countMind } from "../diagram/mindmap";
 import MindEditor from "./MindEditor.vue";
 import FlowEditor from "./FlowEditor.vue";
@@ -28,6 +28,7 @@ import { buildSvg, svgToPng } from "../diagram/export";
 
 /** 思维导图和流程图的标签页：解析文件，能显示时交给对应的编辑器，否则显示原因 */
 const props = defineProps<{ tab: Tab }>();
+const diagramKind = computed((): DocKind => (props.tab.kind === "flow" ? "flow" : "mind"));
 const tabs = useTabsStore();
 const vault = useVaultStore();
 const settings = useSettingsStore();
@@ -308,7 +309,7 @@ onBeforeUnmount(() => diagram.detach(handle));
         @stats="onStats"
       />
     </template>
-    <DiagramIssues v-else-if="!result.ok" :kind="tab.kind" :path="tab.path" :issues="result.issues" />
+    <DiagramIssues v-else-if="!result.ok" :kind="diagramKind" :path="tab.path" :issues="result.issues" />
     <MindEditor
       v-else-if="tab.kind === 'mind'"
       ref="editor"

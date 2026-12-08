@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, baseName, dirOf, isWithin, remapPath, type TreeNode } from "../lib/api";
 import { filterHidden, parseSortConfig, sortTree, type CustomOrder, type SortConfig } from "../lib/treeSort";
-import { DOC_LABEL, docKind, type DocKind } from "../lib/doctype";
+import { DOC_LABEL, docKind, imageParts, incomingImageName, isImagePath, type DocKind } from "../lib/doctype";
+import { imagePlaceDir } from "../lib/imageFile";
 import { bookOf, isBookPath, outsideBook } from "../lib/book";
 import { useSettingsStore, type SortKey } from "./settings";
 import { useBookStore } from "./book";
@@ -78,7 +79,7 @@ export const useVaultStore = defineStore("vault", () => {
   });
 
   /** 双向链接能指向的所有路径：笔记、图和表格簿 */
-  const linkPaths = computed(() => [...docPaths.value, ...bookPaths.value]);
+  const linkPaths = computed(() => [...docPaths.value.filter((p) => !isImagePath(p)), ...bookPaths.value]);
 
   /** 所有笔记的相对路径，用于双向链接补全 */
   const notePaths = computed(() => docPaths.value.filter((p) => docKind(p) === "note"));
@@ -324,12 +325,8 @@ export const useVaultStore = defineStore("vault", () => {
 
   /** 新建的目标文件夹：选中的文件夹 → 选中项或当前笔记所在文件夹 → 根目录；不会落在表格簿里面 */
   function targetDir(): string {
-    if (selected.value) {
-      const n = node(selected.value);
-      if (n) return outsideBook(n.isDir && !n.book ? n.path : dirOf(n.path));
-    }
-    const activePath = useTabsStore().activePath;
-    return outsideBook(activePath ? dirOf(activePath) : "");
+    const n = selected.value ? node(selected.value) : null;
+    return imagePlaceDir(n ? { path: n.path, isDir: n.isDir, book: !!n.book } : null, useTabsStore().activePath) ?? "";
   }
 
   /** 在 dir 下新建笔记 / 图。dir 是表格簿时作为新的一张表加到最后，名称重复时加序号 */
@@ -369,6 +366,65 @@ export const useVaultStore = defineStore("vault", () => {
   }
 
   const newNote = (dir?: string) => newDoc("note", dir);
+
+  /** 复制进文件夹之后：刷新目录，按手动排序排到末尾，选中最后一张，不打开 */
+  async function finishAdded(rels: string[]) {
+    if (!rels.length) {
+      notice().inform("没有可添加的图片");
+      return;
+    }
+    await refresh();
+    for (const rel of rels) await appendToOrder(rel);
+    const last = rels[rels.length - 1];
+    reveal(last);
+    selected.value = last;
+  }
+
+  async function addImageFiles(dir: string, files: File[]): Promise<void> {
+    if (!root.value) return;
+    if (isBookPath(dir)) {
+      notice().report("无法添加图片", "不能把图片放进表格簿");
+      return;
+    }
+    const saved: string[] = [];
+    let failed = false;
+    for (const file of files) {
+      const name = incomingImageName(file);
+      if (!name) continue;
+      try {
+        const rel = await api.importImage(root.value, dir, name, new Uint8Array(await file.arrayBuffer()));
+        if (rel) saved.push(rel);
+      } catch (e) {
+        failed = true;
+        notice().report(`添加图片失败 ${file.name || name}`, e);
+      }
+    }
+    if (saved.length) await finishAdded(saved);
+    else if (!failed) notice().inform("没有可添加的图片");
+  }
+
+  async function addImagePaths(dir: string, paths: string[]): Promise<void> {
+    if (!root.value || !paths.length) return;
+    if (isBookPath(dir)) {
+      notice().report("无法添加图片", "不能把图片放进表格簿");
+      return;
+    }
+    try {
+      await finishAdded(await api.importImagePaths(root.value, dir, paths));
+    } catch (e) {
+      notice().report("添加图片失败", e);
+    }
+  }
+
+  async function pickImages(dir = targetDir()): Promise<void> {
+    const picked = await open({
+      title: "添加图片",
+      multiple: true,
+      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg"] }],
+    });
+    if (!picked) return;
+    await addImagePaths(dir, Array.isArray(picked) ? picked : [picked]);
+  }
 
   async function newFolder(dir = targetDir()): Promise<void> {
     if (!root.value) return;
@@ -470,7 +526,8 @@ export const useVaultStore = defineStore("vault", () => {
     const n = node(path);
     if (!n) return null;
     const trimmed = newName.trim();
-    if (!trimmed || trimmed === n.name) return path;
+    const current = isImagePath(path) ? (imageParts(n.name)?.stem ?? n.name) : n.name;
+    if (!trimmed || trimmed === current) return path;
     return relocate(path, "重命名", (r) => api.rename(r, path, trimmed));
   }
 
@@ -515,6 +572,8 @@ export const useVaultStore = defineStore("vault", () => {
       ? `表格簿“${n.name}”及其中的所有表`
       : n.isDir
       ? `文件夹“${n.name}”及其中的所有内容`
+      : isImagePath(path)
+      ? `图片“${n.name}”`
       : kind === "note" || !kind ? `笔记“${n.name}”及其附件` : `${DOC_LABEL[kind]}“${n.name}”`;
     const ok = await ask(`确定删除${what}吗？\n\n将移入笔记库的回收站（.ttnote/trash），之后可以恢复。`, {
       title: "删除",
@@ -600,7 +659,7 @@ export const useVaultStore = defineStore("vault", () => {
   return {
     root, tree, sortedTree, expanded, selected, renaming, sortKey, sortDesc, customOrder, favorites, loadError, switching, name,
     openVault, pickAndOpen, refresh, reloadConfig, appendToOrder, node, toggle, expand, collapseAll, reveal, targetDir,
-    newNote, newDoc, newBook, createDocIn, newFolder, rename, move, place, trash, setSort, absolutePath, requireForSync,
+    newNote, newDoc, newBook, createDocIn, newFolder, pickImages, addImageFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
     favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
   };
 });

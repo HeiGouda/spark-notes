@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Editor } from "@milkdown/kit/core";
 import { createEditor, readMarkdown } from "./createEditor";
-import { attachmentName, clipboardFiles, handlePaste, imageFailReason, insertAttachments, isImageName, joinImageTitle, splitImageTitle } from "./attachments";
+import { attachmentName, clipboardFiles, handleDrop, handlePaste, imageFailReason, insertAttachments, isImageName, joinImageTitle, splitImageTitle } from "./attachments";
+import { DRAG_MIME } from "../lib/treeDrag";
 import { closeImageLightbox } from "./imageLightbox";
 import type { EditorView } from "@milkdown/kit/prose/view";
 
@@ -155,6 +156,26 @@ describe("insertAttachments", () => {
     const md = readMarkdown(editor);
     expect(md).toContain("![image-1](<周 报.assets/image-1.png>)");
     expect(md).toContain("[报告.pdf](<周 报.assets/报告.pdf>)");
+  });
+});
+
+describe("拖入附件", () => {
+  it("目录里拖来的图片不插入正文", () => {
+    let saved = false;
+    const drop = handleDrop({
+      resolve: (s) => s,
+      save: async () => {
+        saved = true;
+        return { link: "a.png", name: "a.png", isImage: true };
+      },
+      onError: () => {},
+    });
+    const event = {
+      dataTransfer: { types: [DRAG_MIME], files: [new File(["x"], "a.png")] },
+      preventDefault: () => {},
+    } as unknown as DragEvent;
+    expect(drop({} as EditorView, event, null, false)).toBe(false);
+    expect(saved).toBe(false);
   });
 });
 

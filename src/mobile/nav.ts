@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import { docKind } from "../lib/doctype";
+import { docKind, isImagePath } from "../lib/doctype";
 import { isBookPath } from "../lib/book";
 import { firstSheet } from "./browse";
 import { useMobile } from "./store";
@@ -28,6 +28,8 @@ export type Page =
   | { p: "about" }
   | { p: "note"; path: string; heading?: string }
   | { p: "diagram"; path: string }
+  /** 目录里的图片，只读查看 */
+  | { p: "image"; path: string }
   | { p: "ebook"; id: string }
   /** 书源：列表、导入、预览、详情 */
   | { p: "book-sources" }
@@ -217,6 +219,7 @@ function sheetPage(path: string, heading?: string): Page | null {
     }
     file = first.path;
   }
+  if (isImagePath(file)) return { p: "image", path: file };
   return (docKind(file) ?? "note") === "note" ? { p: "note", path: file, heading } : { p: "diagram", path: file };
 }
 

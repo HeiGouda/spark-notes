@@ -22,6 +22,11 @@ dist-ssr
 prototype/mobile.html
 prototype/webdav.html
 
+# 从 D:\ 收进本目录的签名、安装包和构建缓存，不进仓库
+/spark-keys/
+/spark-362-publish/
+/biji-pkg-target/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

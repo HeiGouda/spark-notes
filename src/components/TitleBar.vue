@@ -10,7 +10,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useTabsStore, type Tab } from "../stores/tabs";
 import { useBookStore } from "../stores/book";
 import { bookName } from "../lib/book";
-import { DOC_ICON } from "../lib/doctype";
+import { openIcon } from "../lib/doctype";
 import { useNoticeStore } from "../stores/notice";
 import { NEED_VAULT_FOR_SYNC, useVaultStore } from "../stores/vault";
 import { useGitStore } from "../stores/git";
@@ -328,7 +328,7 @@ function onEsc(e: KeyboardEvent) {
         @dragend="onTabDragEnd(item)"
       >
         <Icon v-if="item.book" class="tab-kind" name="book" sm />
-        <Icon v-else-if="item.tab.kind !== 'note'" class="tab-kind" :name="DOC_ICON[item.tab.kind]" sm />
+        <Icon v-else-if="item.tab.kind !== 'note'" class="tab-kind" :name="openIcon(item.tab.kind)" sm />
         <span class="name">{{ item.name }}</span>
         <span class="x" :title="tipFor('关闭', 'tab.close')" @click.stop="tabs.closeGroup(item.tab.path)"><Icon name="close" sm /></span>
       </button>

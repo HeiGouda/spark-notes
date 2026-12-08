@@ -73,3 +73,9 @@
   --md-mix: 16%; --md-mix-block: 10%; --md-task-on: var(--paper);
   color-scheme: dark;
 }
+
+/* 文件名按类型上色，沿用正文语义色，五套主题一起变深浅。笔记和文件夹不加这些类。 */
+.name-mind { color: var(--md-quote); }
+.name-flow { color: var(--md-link); }
+.name-image { color: var(--md-task); }
+.name-book { color: var(--md-tag); }

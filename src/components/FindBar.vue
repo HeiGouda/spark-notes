@@ -26,7 +26,7 @@ const current = ref(0);
 const replacedInfo = ref("");
 
 /** 当前标签页是图时，在图上查找 */
-const diagram = computed(() => (tabs.active && tabs.active.kind !== "note" ? diagramStore.handle?.find ?? null : null));
+const diagram = computed(() => (tabs.active && (tabs.active.kind === "mind" || tabs.active.kind === "flow") ? diagramStore.handle?.find ?? null : null));
 const total = computed(() => (diagram.value ? diagramCount.value : matches.value.length));
 const canReplace = computed(() => total.value > 0 && !diagram.value?.readonly());
 

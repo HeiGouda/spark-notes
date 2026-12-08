@@ -5,7 +5,7 @@ import { fuzzyMatch, highlightSegments } from "../lib/fuzzy";
 import { isEnabled, listCommands, runCommand, shortcutOf, type AppCommand } from "../lib/commands";
 import { displayShortcut } from "../lib/shortcut";
 import { dirOf } from "../lib/api";
-import { DOC_ICON, docKind } from "../lib/doctype";
+import { fileIcon, fileNameClass } from "../lib/doctype";
 import { useUiStore } from "../stores/ui";
 import { useSettingsStore } from "../stores/settings";
 import { useVaultStore } from "../stores/vault";
@@ -25,7 +25,7 @@ const index = ref(0);
 
 interface Row {
   key: string;
-  label: { text: string; hit: boolean }[];
+  label: { text: string; hit: boolean; tone?: string }[];
   detail: string;
   shortcut: string[];
   group?: string;
@@ -73,14 +73,18 @@ const commandRows = computed<Row[]>(() => {
 
 function fileRow(path: string, indices: number[]): Row {
   const name = nameOf(path);
-  // 表格簿里的表显示成“簿名 › 表名”
+  // 表格簿里的表显示成“簿名 › 表名”；簿名和表名各自按类型上色
   const book = bookOf(path);
+  const tone = fileNameClass(path);
+  const nameSegs = highlightSegments(name, indices).map((s) => (tone ? { ...s, tone } : s));
   return {
     key: path,
-    label: book ? [{ text: `${bookName(book)}${SHEET_SEP}`, hit: false }, ...highlightSegments(name, indices)] : highlightSegments(name, indices),
+    label: book
+      ? [{ text: bookName(book), hit: false, tone: fileNameClass(book, true) }, { text: SHEET_SEP, hit: false }, ...nameSegs]
+      : nameSegs,
     detail: dirOf(book ?? path) || "根目录",
     shortcut: [],
-    icon: DOC_ICON[docKind(path) ?? "note"],
+    icon: fileIcon(path),
     run: () => void tabs.open(path),
   };
 }
@@ -172,7 +176,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocDown, true)
         <div v-if="r.group" class="pal-group">{{ r.group }}</div>
         <div class="pal-row" :class="{ on: i === index }" @mouseenter="index = i" @mousedown.prevent @click="choose(i)">
           <Icon v-if="r.icon" :name="r.icon" sm />
-          <span class="pt"><template v-for="(s, j) in r.label" :key="j"><b v-if="s.hit">{{ s.text }}</b><template v-else>{{ s.text }}</template></template></span>
+          <span class="pt"><template v-for="(s, j) in r.label" :key="j"><b v-if="s.hit" :class="s.tone">{{ s.text }}</b><span v-else-if="s.tone" :class="s.tone">{{ s.text }}</span><template v-else>{{ s.text }}</template></template></span>
           <span class="pc">{{ r.detail }}</span>
           <span v-if="r.shortcut.length" class="kbd"><span v-for="k in r.shortcut" :key="k">{{ k }}</span></span>
         </div>

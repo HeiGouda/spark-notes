@@ -167,6 +167,18 @@ export const api = {
     }),
   importAttachment: (root: string, note: string, source: string) =>
     invoke<string>("attachment_import", { root, note, source }),
+  /** 把一张图片复制进文件夹。不是图片时返回 null。同名加序号，不覆盖 */
+  importImage: (root: string, dir: string, name: string, bytes: Uint8Array) =>
+    invoke<string | null>("image_import", bytes, {
+      headers: {
+        "x-root": encodeURIComponent(root),
+        "x-dir": encodeURIComponent(dir),
+        "x-name": encodeURIComponent(name),
+      },
+    }),
+  /** 从本机路径复制图片。不是图片的路径跳过 */
+  importImagePaths: (root: string, dir: string, paths: string[]) =>
+    invoke<string[]>("image_import_paths", { root, dir, paths }),
   /** 把一张思维导图里的图片复制到另一张图的 `名称.mind.assets/`，返回新的相对路径 */
   copyAttachment: (root: string, srcNote: string, link: string, dstNote: string) =>
     invoke<string>("attachment_copy", { root, srcNote, link, dstNote }),

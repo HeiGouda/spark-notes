@@ -21,7 +21,7 @@ import { shortcutOf } from "../lib/commands";
 import { displayShortcut } from "../lib/shortcut";
 import { THEMES } from "../lib/themes";
 import { credentialStoreName, isMac } from "../lib/platform";
-import { DOC_ICON, docKind } from "../lib/doctype";
+import { fileIcon } from "../lib/doctype";
 
 const ui = useUiStore();
 const settings = useSettingsStore();
@@ -43,7 +43,7 @@ const SECTIONS = [
 function hiddenIcon(path: string): string {
   const n = vault.node(path);
   if (n?.book) return "book";
-  return n?.isDir ? "folder" : DOC_ICON[docKind(path) ?? "note"];
+  return n?.isDir ? "folder" : fileIcon(path);
 }
 
 /* ---------- AI 模型列表（需求文档 5.16） ---------- */

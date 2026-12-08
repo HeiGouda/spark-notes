@@ -513,9 +513,12 @@ pub fn conflict_rel(path: &str, computer: &str, stamp: &str, seq: u32) -> String
         Some(i) => (&slash[..i], &slash[i + 1..]),
         None => ("", slash.as_str()),
     };
-    let (stem, ext) = match doctype::split(file) {
-        Some((stem, _)) => (stem, &file[stem.len()..]),
-        None => (file, ".md"),
+    let (stem, ext) = if let Some((stem, _)) = doctype::split(file) {
+        (stem, &file[stem.len()..])
+    } else if let Some((stem, ext)) = doctype::image_parts(file) {
+        (stem, ext)
+    } else {
+        (file, ".md")
     };
     let suffix = if seq <= 1 { String::new() } else { format!(" {seq}") };
     let file = format!("{stem} (冲突 {computer} {stamp}){suffix}{ext}");
@@ -1156,7 +1159,8 @@ fn finish_conflicts(root: &Path, git: &Path) -> Result<GitAction, String> {
     for path in paths {
         if path.starts_with(".ttnote/config/") {
             configs.push(path);
-        } else if is_note_path(&path) {
+        } else if is_note_path(&path) || doctype::is_image_name(&path) {
+            // 图片和笔记一样两份都留，不再因为图片冲突中止整次合并
             notes.push(path);
         } else {
             others.push(path);
@@ -1169,7 +1173,7 @@ fn finish_conflicts(root: &Path, git: &Path) -> Result<GitAction, String> {
         } else {
             others.join("、")
         };
-        return Err(format!("图片等文件发生冲突，已中止合并。请用外部 Git 工具处理：{shown}"));
+        return Err(format!("这些文件发生冲突，已中止合并。请用外部 Git 工具处理：{shown}"));
     }
     if !ensure_identity(root, git) {
         let _ = run(root, git, &["merge", "--abort"]);
@@ -1185,13 +1189,13 @@ fn finish_conflicts(root: &Path, git: &Path) -> Result<GitAction, String> {
     let message = if copies == 0 {
         "合并远程".into()
     } else {
-        format!("合并远程：{copies} 篇笔记冲突，已保留两份")
+        format!("合并远程：{copies} 个文件冲突，已保留两份")
     };
     commit_all(root, git, &message)?;
     if copies == 0 {
         Ok(action("已拉取"))
     } else {
-        Ok(action(format!("有 {copies} 篇笔记冲突，已保留两份，请打开冲突副本手动合并")))
+        Ok(action(format!("有 {copies} 个文件冲突，已保留两份，请打开冲突副本手动合并")))
     }
 }
 
@@ -1706,6 +1710,14 @@ mod tests {
             conflict_rel("工作/上线流程.flow.mmd", "OFFICE", "2026-09-28 1026", 1),
             "工作/上线流程 (冲突 OFFICE 2026-09-28 1026).flow.mmd"
         );
+        assert_eq!(
+            conflict_rel("工作/评分.png", "OFFICE", "2026-09-28 1026", 1),
+            "工作/评分 (冲突 OFFICE 2026-09-28 1026).png"
+        );
+        assert_eq!(
+            conflict_rel("评分.PNG", "OFFICE", "2026-09-28 1026", 2),
+            "评分 (冲突 OFFICE 2026-09-28 1026) 2.PNG"
+        );
     }
 
     #[test]
@@ -1894,23 +1906,60 @@ mod tests {
         git_at(tmp.path(), &["init", "--bare", "-b", "main", bare.to_str().unwrap()]);
         git_at(tmp.path(), &["clone", bare.to_str().unwrap(), "a"]);
         prep_existing(&a);
-        fs::write(a.join("pic.png"), b"base").unwrap();
+        fs::write(a.join("数据.bin"), b"base").unwrap();
         git_at(&a, &["add", "-A"]);
         git_at(&a, &["commit", "-m", "base"]);
         git_at(&a, &["push", "-u", "origin", "main"]);
         git_at(tmp.path(), &["clone", bare.to_str().unwrap(), "b"]);
         prep_existing(&b);
-        fs::write(a.join("pic.png"), b"remote").unwrap();
+        fs::write(a.join("数据.bin"), b"remote").unwrap();
         git_at(&a, &["add", "-A"]);
         git_at(&a, &["commit", "-m", "remote"]);
         git_at(&a, &["push"]);
-        fs::write(b.join("pic.png"), b"local").unwrap();
+        fs::write(b.join("数据.bin"), b"local").unwrap();
         git_at(&b, &["add", "-A"]);
         git_at(&b, &["commit", "-m", "local"]);
         let err = pull(b.as_path(), LocalChanges::Keep).unwrap_err();
         assert!(err.contains("中止合并"), "{err}");
         assert!(!b.join(".git").join("MERGE_HEAD").exists());
-        assert_eq!(fs::read(b.join("pic.png")).unwrap(), b"local");
+        assert_eq!(fs::read(b.join("数据.bin")).unwrap(), b"local");
+    }
+
+    #[test]
+    fn image_conflict_keeps_remote_name_and_local_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("origin.git");
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        git_at(tmp.path(), &["init", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        git_at(tmp.path(), &["clone", bare.to_str().unwrap(), "a"]);
+        prep_existing(&a);
+        fs::create_dir_all(a.join("工作")).unwrap();
+        fs::write(a.join("工作/评分.png"), b"base").unwrap();
+        git_at(&a, &["add", "-A"]);
+        git_at(&a, &["commit", "-m", "base"]);
+        git_at(&a, &["push", "-u", "origin", "main"]);
+        git_at(tmp.path(), &["clone", bare.to_str().unwrap(), "b"]);
+        prep_existing(&b);
+        fs::write(a.join("工作/评分.png"), b"remote").unwrap();
+        git_at(&a, &["add", "-A"]);
+        git_at(&a, &["commit", "-m", "remote"]);
+        git_at(&a, &["push"]);
+        fs::write(b.join("工作/评分.png"), b"local").unwrap();
+        git_at(&b, &["add", "-A"]);
+        git_at(&b, &["commit", "-m", "local"]);
+        let report = pull(b.as_path(), LocalChanges::Keep).unwrap();
+        assert!(report.notice.contains("保留两份"), "{}", report.notice);
+        assert_eq!(fs::read(b.join("工作/评分.png")).unwrap(), b"remote");
+        let copy = fs::read_dir(b.join("工作"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.contains("冲突") && n.ends_with(".png"))
+            .expect("冲突副本");
+        assert!(copy.starts_with("评分 (冲突 ") && copy.ends_with(".png"), "{copy}");
+        assert_eq!(fs::read(b.join("工作").join(copy)).unwrap(), b"local");
+        assert!(!b.join(".git").join("MERGE_HEAD").exists());
     }
 
     #[test]

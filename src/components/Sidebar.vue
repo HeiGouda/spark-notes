@@ -5,6 +5,7 @@ import TreeRows from "./TreeRows.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
 import { tipFor } from "../lib/commands";
 import { dirOf } from "../lib/api";
+import { clipboardFiles } from "../editor/attachments";
 import { scrollItemToCenter } from "../lib/deskShelf";
 import { newItems } from "../lib/newMenu";
 import { dragging, dropTarget, endDrag } from "../lib/treeDrag";
@@ -96,7 +97,10 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onSortOutside, t
 
 function onBlankMenu(e: MouseEvent) {
   vault.selected = null;
-  ctxMenu.show(e, newItems(""));
+  ctxMenu.show(e, [
+    ...newItems(""),
+    { kind: "item", label: "添加图片", action: () => void vault.pickImages() },
+  ]);
 }
 
 const newAt = ref<{ x: number; y: number } | null>(null);
@@ -114,8 +118,14 @@ function onBlankClick(e: MouseEvent) {
   if (e.target === treeEl.value) vault.selected = null;
 }
 
-/** 拖到空白处：移到根目录 */
+/** 拖到空白处：目录内部的项移到根目录；从外部拖来的图片按新建笔记的位置复制进去 */
 function onBlankDragOver(e: DragEvent) {
+  if (!dragging.value && e.dataTransfer?.types.includes("Files")) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    dropTarget.value = null;
+    return;
+  }
   if (!dragging.value || dirOf(dragging.value) === "") return;
   e.preventDefault();
   dropTarget.value = null;
@@ -123,9 +133,22 @@ function onBlankDragOver(e: DragEvent) {
 
 async function onBlankDrop(e: DragEvent) {
   e.preventDefault();
+  if (!dragging.value && e.dataTransfer?.files?.length) {
+    endDrag();
+    await vault.addImageFiles(vault.targetDir(), clipboardFiles(e.dataTransfer));
+    return;
+  }
   const from = dragging.value;
   endDrag();
   if (from) await vault.move(from, "");
+}
+
+function onTreePaste(e: ClipboardEvent) {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const files = clipboardFiles(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  void vault.addImageFiles(vault.targetDir(), files);
 }
 
 /** 当前笔记在树中自动定位：打开侧栏或切回文件视图时居中定位，已在文件视图内切换时保持可见 */
@@ -203,6 +226,7 @@ watch(
         @contextmenu.self="onBlankMenu"
         @dragover="onBlankDragOver"
         @drop="onBlankDrop"
+        @paste="onTreePaste"
       >
         <TreeRows :nodes="vault.sortedTree" :depth="0" />
       </ul>

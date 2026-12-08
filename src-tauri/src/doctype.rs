@@ -1,5 +1,6 @@
-//! 笔记库里 Spark 认识的三种文件：笔记 `.md`、思维导图 `.mind.mmd`、流程图 `.flow.mmd`。
-//! 扩展名不区分大小写；显示名称时去掉整个扩展名。
+//! 笔记库里 Spark 认识的文件：笔记 `.md`、思维导图 `.mind.mmd`、流程图 `.flow.mmd`，
+//! 以及普通文件夹里单独列出的图片。扩展名不区分大小写。
+//! 笔记和图显示时去掉整个扩展名；图片保留扩展名，也不算进 `DocKind`（不是 Markdown）。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocKind {
@@ -60,6 +61,29 @@ pub fn is_doc(path: &str) -> bool {
     split(path).is_some()
 }
 
+/// 目录里单独成行的图片。顺序把 `.jpeg` 放在 `.jpg` 前面，避免短后缀先截断。
+const IMAGE_EXTS: &[&str] = &[".jpeg", ".jpg", ".png", ".gif", ".webp", ".svg"];
+
+/// 文件名是图片时返回（主名, 含点的原扩展名）。路径只看最后一段；`.png` 这种没有主名的不算。
+pub fn image_parts(name: &str) -> Option<(&str, &str)> {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower = file.to_ascii_lowercase();
+    for ext in IMAGE_EXTS {
+        if lower.len() > ext.len() && lower.ends_with(ext) {
+            let stem_len = file.len() - ext.len();
+            let stem = &file[..stem_len];
+            if !stem.is_empty() && !stem.ends_with(['/', '\\']) {
+                return Some((stem, &file[stem_len..]));
+            }
+        }
+    }
+    None
+}
+
+pub fn is_image_name(name: &str) -> bool {
+    image_parts(name).is_some()
+}
+
 /// 文件名去掉扩展名，如 `工作/上线.flow.mmd` → `上线`；不认识的文件返回完整文件名
 pub fn display_name(path: &str) -> &str {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -95,5 +119,22 @@ mod tests {
         assert_eq!(display_name("d/img.png"), "img.png");
         assert_eq!(strip_ext("工作/读书 导图.mind.mmd"), "工作/读书 导图");
         assert_eq!(strip_ext("img.png"), "img.png");
+    }
+
+    #[test]
+    fn images_keep_their_extension_and_are_not_documents() {
+        assert_eq!(image_parts("工作/评分.png"), Some(("评分", ".png")));
+        assert_eq!(image_parts("Photo.JPEG"), Some(("Photo", ".JPEG")));
+        assert_eq!(image_parts("a.JPG"), Some(("a", ".JPG")));
+        assert_eq!(image_parts("图.webp"), Some(("图", ".webp")));
+        assert_eq!(image_parts("icon.SVG"), Some(("icon", ".SVG")));
+        assert_eq!(image_parts("a.gif"), Some(("a", ".gif")));
+        assert!(is_image_name("dir/a.jpeg"));
+        assert!(!is_image_name("图.bmp"));
+        assert!(!is_image_name("评分.png.md"));
+        assert!(!is_image_name(".png"));
+        assert!(!is_image_name("说明.txt"));
+        assert_eq!(split("评分.png"), None);
+        assert!(!is_doc("评分.png"));
     }
 }

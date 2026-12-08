@@ -48,8 +48,8 @@ export const useBookStore = defineStore("book", () => {
       draft: false,
     }));
     const drafts: SheetItem[] = tabs.tabs
-      .filter((t) => t.draft && bookOf(t.path) === book)
-      .map((t) => ({ path: t.path, name: t.name, kind: t.kind, draft: true }));
+      .filter((t) => t.draft && t.kind !== "image" && bookOf(t.path) === book)
+      .map((t) => ({ path: t.path, name: t.name, kind: t.kind === "image" ? "note" : t.kind, draft: true as const }));
     return [...real, ...drafts];
   });
 

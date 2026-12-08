@@ -31,6 +31,7 @@ import SourceBookPage from "./pages/SourceBookPage.vue";
 import AiSheet from "./chat/AiSheet.vue";
 import ReaderPage from "./pages/ReaderPage.vue";
 import DiagramPage from "./pages/DiagramPage.vue";
+import ImagePage from "./pages/ImagePage.vue";
 import EbookPage from "./pages/EbookPage.vue";
 import LibsSheet from "./overlays/LibsSheet.vue";
 import BulkDialog from "./overlays/BulkDialog.vue";
@@ -104,6 +105,7 @@ watch(
         <AboutPage v-else-if="page.p === 'about'" />
         <ReaderPage v-else-if="page.p === 'note'" :key="`${page.path}#${page.heading ?? ''}`" :path="page.path" :heading="page.heading" />
         <DiagramPage v-else-if="page.p === 'diagram'" :key="page.path" :path="page.path" />
+        <ImagePage v-else-if="page.p === 'image'" :key="page.path" :path="page.path" />
         <EbookPage v-else-if="page.p === 'ebook'" :key="page.id" :id="page.id" />
         <BookSourcesPage v-else-if="page.p === 'book-sources'" />
         <SourceAddPage v-else-if="page.p === 'source-add'" />

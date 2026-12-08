@@ -221,6 +221,19 @@ pub fn rename_entry(root: &Path, rel: &str, new_name: &str) -> Result<String, St
         return rel_of(root, &dst);
     }
 
+    let file_name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some((_, ext)) = doctype::image_parts(&file_name) {
+        let dst = parent.join(format!("{name}{ext}"));
+        if dst == src {
+            return Ok(rel.to_string());
+        }
+        if dst.exists() && !same_path_ignoring_case(&src, &dst) {
+            return Err(format!("已存在同名图片：{name}"));
+        }
+        fs::rename(&src, &dst).map_err(|e| io_err("重命名失败", &src, e))?;
+        return rel_of(root, &dst);
+    }
+
     let kind = doctype::kind_of(rel).ok_or_else(|| format!("不支持的文件类型：{rel}"))?;
     let dst = parent.join(format!("{name}{}", kind.ext()));
     if dst == src {
@@ -418,6 +431,76 @@ fn split_ext(file_name: &str) -> (String, String) {
         Some(i) if i > 0 => (file_name[..i].to_string(), file_name[i..].to_string()),
         _ => (file_name.to_string(), String::new()),
     }
+}
+
+/// 空名字，或 `image.png` 这种通用名（与前端 `attachmentName` 同一判断）
+fn is_generic_image_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("image.") else { return false };
+    !rest.is_empty()
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && doctype::image_parts(name).is_some()
+}
+
+/// 放进目录前的文件名。不是图片时返回 None。截图用 `image-年月日-时分秒.ext`。
+fn directory_image_name(raw: &str, stamp: &str) -> Option<String> {
+    let file = raw.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if file.is_empty() {
+        return Some(format!("image-{stamp}.png"));
+    }
+    if is_generic_image_name(file) {
+        let ext = doctype::image_parts(file)?.1;
+        return Some(format!("image-{stamp}{ext}"));
+    }
+    doctype::image_parts(file)?;
+    Some(file.to_string())
+}
+
+fn image_stamp_now() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
+/// 把一张图片复制进文件夹。不是图片时返回 None（跳过，不报错）。同名加序号，不覆盖。
+pub fn place_image(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+    place_image_at(root, dir_rel, raw_name, bytes, &image_stamp_now())
+}
+
+pub(crate) fn place_image_at(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8], stamp: &str) -> Result<Option<String>, String> {
+    let Some(stored) = directory_image_name(raw_name, stamp) else {
+        return Ok(None);
+    };
+    if book::is_book_path(dir_rel) {
+        return Err("不能把图片放进表格簿".into());
+    }
+    let dir = resolve_dir(root, dir_rel)?;
+    require_dir(&dir)?;
+    let (stem, ext) = doctype::image_parts(&stored).ok_or_else(|| format!("不是图片：{stored}"))?;
+    let stem = validate_name(stem)?;
+    let path = unique_path(&dir, &stem, ext);
+    let mut f = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| io_err("添加图片失败", &path, e))?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| {
+        let _ = fs::remove_file(&path);
+        io_err("添加图片失败", &path, e)
+    })?;
+    rel_of(root, &path).map(Some)
+}
+
+/// 从磁盘路径复制图片进文件夹。不是图片的路径跳过；读不到的图片返回错误。
+pub fn place_image_paths(root: &Path, dir_rel: &str, sources: &[String]) -> Result<Vec<String>, String> {
+    let stamp = image_stamp_now();
+    let mut out = Vec::new();
+    for source in sources {
+        let src = Path::new(source);
+        let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if directory_image_name(&name, &stamp).is_none() {
+            continue;
+        }
+        let bytes = fs::read(src).map_err(|e| io_err("读取图片失败", src, e))?;
+        if let Some(rel) = place_image_at(root, dir_rel, &name, &bytes, &stamp)? {
+            out.push(rel);
+        }
+    }
+    Ok(out)
 }
 
 /// 保存附件到笔记的附件目录，返回相对笔记所在目录的引用路径，如 `周报.assets/image.png`
@@ -708,5 +791,69 @@ mod tests {
         config_write(root, "order.json", "{}").unwrap();
         assert_eq!(config_read(root, "order.json").unwrap().as_deref(), Some("{}"));
         assert!(config_read(root, "../x").is_err());
+    }
+
+    #[test]
+    fn place_images_copies_with_unique_names_and_skips_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("工作")).unwrap();
+        fs::write(root.join("工作/评分.png"), b"old").unwrap();
+        assert_eq!(
+            place_image_at(root, "工作", "评分.png", b"new", "20260924-160509").unwrap().as_deref(),
+            Some("工作/评分 1.png")
+        );
+        assert_eq!(fs::read(root.join("工作/评分.png")).unwrap(), b"old");
+        assert_eq!(fs::read(root.join("工作/评分 1.png")).unwrap(), b"new");
+        assert_eq!(
+            place_image_at(root, "工作", "image.png", b"shot", "20260924-160509").unwrap().as_deref(),
+            Some("工作/image-20260924-160509.png")
+        );
+        assert_eq!(
+            place_image_at(root, "工作", "", b"shot2", "20260924-160509").unwrap().as_deref(),
+            Some("工作/image-20260924-160509 1.png")
+        );
+        assert_eq!(
+            place_image_at(root, "工作", "image.JPEG", b"j", "20260924-160509").unwrap().as_deref(),
+            Some("工作/image-20260924-160509.JPEG")
+        );
+        assert_eq!(place_image_at(root, "", "Photo.JPEG", b"j", "s").unwrap().as_deref(), Some("Photo.JPEG"));
+        assert!(place_image_at(root, "工作", "说明.txt", b"t", "x").unwrap().is_none());
+        assert!(place_image_at(root, "工作", "图.bmp", b"b", "x").unwrap().is_none());
+        fs::create_dir_all(root.join("周报.book")).unwrap();
+        assert!(place_image_at(root, "周报.book", "a.png", b"a", "x").unwrap_err().contains("表格簿"));
+
+        let outside = tmp.path().join("src");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("照片.jpg"), b"jpg").unwrap();
+        fs::write(outside.join("笔记.txt"), b"txt").unwrap();
+        let saved = place_image_paths(
+            root,
+            "",
+            &[
+                outside.join("照片.jpg").to_string_lossy().into_owned(),
+                outside.join("笔记.txt").to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(saved, vec!["照片.jpg"]);
+        assert_eq!(fs::read(root.join("照片.jpg")).unwrap(), b"jpg");
+    }
+
+    #[test]
+    fn rename_image_keeps_extension_and_move_rejects_same_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("评分.PNG"), b"p").unwrap();
+        assert_eq!(rename_entry(root, "评分.PNG", "分数").unwrap(), "分数.PNG");
+        assert!(!root.join("评分.PNG").exists());
+        assert_eq!(fs::read(root.join("分数.PNG")).unwrap(), b"p");
+        fs::write(root.join("其他.PNG"), b"o").unwrap();
+        assert!(rename_entry(root, "其他.PNG", "分数").unwrap_err().contains("已存在同名图片"));
+        fs::create_dir_all(root.join("目标")).unwrap();
+        fs::write(root.join("目标/分数.PNG"), b"exists").unwrap();
+        assert!(move_entry(root, "分数.PNG", "目标").unwrap_err().contains("同名"));
+        fs::create_dir_all(root.join("空")).unwrap();
+        assert_eq!(move_entry(root, "其他.PNG", "空").unwrap(), "空/其他.PNG");
     }
 }

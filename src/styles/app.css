@@ -12,6 +12,7 @@ ul { list-style: none }
 .app.is-chrome-hidden .diagram-view,
 .app.is-chrome-hidden .diagram-canvas,
 .app.is-chrome-hidden .diagram-editor,
+.app.is-chrome-hidden .image-view,
 .app.is-chrome-hidden .chat {
   background-color: color-mix(in srgb, var(--paper) calc(var(--hide-alpha, 1) * 100%), transparent);
 }
@@ -140,6 +141,18 @@ ul { list-style: none }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--paper); position: relative }
 .main-empty { flex: 1; display: grid; place-items: center; font-size: 13px; color: var(--muted) }
+.image-view { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--paper) }
+.image-view.is-error { display: grid; place-items: center }
+.image-view.is-grab { cursor: grab; user-select: none }
+.image-view.is-grabbing { cursor: grabbing; touch-action: none }
+.image-canvas { position: relative; overflow: hidden }
+/* 图保持原始像素，平移和缩放只改 transform，避免拖动时重排 */
+.image-view img { position: absolute; left: 0; top: 0; visibility: hidden; max-width: none; max-height: none; border: none; outline: 1px solid var(--line-strong); transform-origin: 0 0; will-change: transform; user-select: none; -webkit-user-drag: none }
+.image-view img.is-placed { visibility: visible }
+.image-view.is-grab img { cursor: grab }
+.image-view.is-grabbing img { cursor: grabbing }
+.image-error { margin: 0; padding: 24px; font-size: 13px; color: var(--muted); text-align: center }
+.row-ext { flex: none; color: var(--muted); font-size: 12px }
 
 /* 格式工具栏 */
 .toolbar { flex: none; display: flex; align-items: center; gap: 1px; height: 40px; padding: 0 10px; border-bottom: 1px solid var(--line); overflow: hidden }

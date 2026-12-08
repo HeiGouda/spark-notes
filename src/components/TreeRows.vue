@@ -9,7 +9,9 @@ import { useTabsStore } from "../stores/tabs";
 import { useNoticeStore } from "../stores/notice";
 import { useContextMenuStore } from "../stores/contextMenu";
 import { fileManagerName, isMac } from "../lib/platform";
-import { DOC_ICON, DOC_TAG, docKind } from "../lib/doctype";
+import { DOC_TAG, docKind, fileIcon, fileNameClass, imageParts, isImagePath } from "../lib/doctype";
+import { imagePlaceDir } from "../lib/imageFile";
+import { clipboardFiles } from "../editor/attachments";
 import { newItems } from "../lib/newMenu";
 import { bookOf } from "../lib/book";
 import { useMindGenStore } from "../stores/mindGen";
@@ -22,10 +24,14 @@ const ctxMenu = useContextMenuStore();
 /** 表格簿在磁盘上是文件夹，但在文件树里像文件一样不能展开：点击打开它，停在上次看的那张表 */
 const isFolder = (node: TreeNode) => node.isDir && !node.book;
 
+function nameClass(node: TreeNode) {
+  return isFolder(node) ? undefined : fileNameClass(node.path, !!node.book);
+}
+
 function click(node: TreeNode) {
   vault.selected = node.path;
   if (isFolder(node)) vault.toggle(node.path);
-  else if (node.book) void tabs.open(node.path);
+  else if (node.book || isImagePath(node.path)) void tabs.open(node.path);
   else void tabs.open(node.path, { preview: true });
 }
 
@@ -69,6 +75,7 @@ function onMenu(e: MouseEvent, node: TreeNode) {
   const dir = isFolder(node) ? node.path : dirOf(node.path);
   const items: MenuEntry[] = [
     ...newItems(dir),
+    ...(isFolder(node) ? [{ kind: "item", label: "添加图片", action: () => void vault.pickImages(node.path) } as MenuEntry] : []),
     { kind: "sep" },
     ...(docKind(node.path) === "note"
       ? [{ kind: "item", label: "用 AI 生成思维导图", action: () => useMindGenStore().start(node.path) } as MenuEntry, { kind: "sep" } as MenuEntry]
@@ -86,6 +93,10 @@ function onMenu(e: MouseEvent, node: TreeNode) {
 
 /* ---------- 就地改名 ---------- */
 let committing = false;
+
+function renameSeed(node: TreeNode): string {
+  return isImagePath(node.path) ? (imageParts(node.name)?.stem ?? node.name) : node.name;
+}
 
 async function commitRename(node: TreeNode, input: HTMLInputElement) {
   if (committing || vault.renaming !== node.path) return;
@@ -132,7 +143,29 @@ function whereOf(e: DragEvent, node: TreeNode): DropWhere | null {
   return dirOf(node.path) === dirOf(from) ? null : "into";
 }
 
+function externalFiles(e: DragEvent): boolean {
+  return !dragging.value && !!e.dataTransfer?.types.includes("Files");
+}
+
+async function importExternal(e: DragEvent, node: TreeNode) {
+  const files = clipboardFiles(e.dataTransfer);
+  endDrag();
+  const dir = imagePlaceDir(null, null, { path: node.path, isDir: isFolder(node), book: !!node.book });
+  if (dir == null) {
+    useNoticeStore().report("无法添加图片", "不能把图片放进表格簿");
+    return;
+  }
+  await vault.addImageFiles(dir, files);
+}
+
 function onDragOver(e: DragEvent, node: TreeNode) {
+  if (externalFiles(e)) {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = node.book ? "none" : "copy";
+    dropTarget.value = node.book ? null : { path: node.path, where: "into" };
+    return;
+  }
   if (!dragging.value) return;
   // 不让事件冒泡到空白区域，否则会被当作“移到根目录”
   e.stopPropagation();
@@ -148,6 +181,10 @@ function onDragOver(e: DragEvent, node: TreeNode) {
 async function onDrop(e: DragEvent, node: TreeNode) {
   e.preventDefault();
   e.stopPropagation();
+  if (externalFiles(e)) {
+    await importExternal(e, node);
+    return;
+  }
   const from = dragging.value;
   const target = dropTarget.value;
   endDrag();
@@ -193,18 +230,19 @@ function dropClass(node: TreeNode) {
     >
       <Icon v-if="isFolder(node)" class="chev" :name="vault.expanded.has(node.path) ? 'down' : 'right'" />
       <span v-else class="spacer" />
-      <Icon :name="node.book ? 'book' : node.isDir ? 'folder' : DOC_ICON[docKind(node.path) ?? 'note']" />
+      <Icon :name="node.book ? 'book' : isFolder(node) ? 'folder' : fileIcon(node.path)" />
       <input
         v-if="vault.renaming === node.path"
         class="row-rename"
-        :value="node.name"
+        :value="renameSeed(node)"
         spellcheck="false"
         @click.stop
         @dblclick.stop
         @keydown="onRenameKey($event, node)"
         @blur="commitRename(node, $event.target as HTMLInputElement)"
       />
-      <span v-else class="name">{{ node.name }}</span>
+      <span v-if="vault.renaming === node.path && isImagePath(node.path)" class="row-ext">{{ imageParts(node.path)?.ext }}</span>
+      <span v-else-if="vault.renaming !== node.path" class="name" :class="nameClass(node)">{{ node.name }}</span>
       <span v-if="!node.isDir && DOC_TAG[docKind(node.path) ?? 'note']" class="kind-tag">{{ DOC_TAG[docKind(node.path) ?? 'note'] }}</span>
       <Icon v-if="vault.favorites.has(node.path)" class="star" name="star" sm />
     </li>

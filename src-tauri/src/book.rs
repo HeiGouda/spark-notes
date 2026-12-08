@@ -82,6 +82,10 @@ pub fn layout(dir: &Path) -> Result<Layout, String> {
         if name.starts_with('.') || (kind.is_dir() && name.ends_with(".assets")) {
             continue;
         }
+        // 表格簿里不列图片，也不把它们算进“不能显示”的提示
+        if kind.is_file() && doctype::is_image_name(&name) {
+            continue;
+        }
         if kind.is_file() && doctype::is_doc(&name) {
             files.push(name);
         } else {
@@ -316,7 +320,7 @@ mod tests {
         let dir = tmp.path().join("b.book");
         fs::create_dir_all(dir.join("子夹")).unwrap();
         fs::create_dir_all(dir.join("a.assets")).unwrap();
-        for f in ["a.md", "b.mind.mmd", "c.flow.mmd", "d.md", "x.txt"] {
+        for f in ["a.md", "b.mind.mmd", "c.flow.mmd", "d.md", "x.txt", "图.png"] {
             fs::write(dir.join(f), "").unwrap();
         }
         fs::write(dir.join(MANIFEST), r#"{"version":1,"order":["c.flow.mmd","gone.md","a.md","c.flow.mmd"]}"#).unwrap();

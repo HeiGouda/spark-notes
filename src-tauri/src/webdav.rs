@@ -106,7 +106,7 @@ pub fn busy() -> bool {
     SYNC_LOCK.try_lock().is_err()
 }
 
-/// 笔记、思维导图、流程图、附件（`*.assets/` 与根目录 `assets/`）和 `.ttnote/config/`。
+/// 笔记、思维导图、流程图、普通文件夹里的图片、附件（`*.assets/` 与根目录 `assets/`）和 `.ttnote/config/`。
 pub fn should_sync(rel: &str) -> bool {
     let rel = rel.replace('\\', "/");
     if rel.is_empty() || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
@@ -128,7 +128,7 @@ pub fn should_sync(rel: &str) -> bool {
         return true;
     }
     // 表格簿里记录表顺序的 .book.json
-    crate::book::is_manifest_path(&rel) || doctype::is_doc(&rel)
+    crate::book::is_manifest_path(&rel) || doctype::is_doc(&rel) || doctype::is_image_name(&rel)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -1599,6 +1599,12 @@ mod tests {
         assert!(!should_sync("工作/.book.json"));
         assert!(should_sync(".ttnote/config/order.json"));
         assert!(should_sync("assets/a.png"));
+        assert!(should_sync("工作/评分.png"));
+        assert!(should_sync("评分.JPEG"));
+        assert!(should_sync("图.SVG"));
+        assert!(should_sync("a.webp"));
+        assert!(!should_sync("工作/说明.txt"));
+        assert!(!should_sync("图.bmp"));
         assert!(should_sync("工作/上线流程.flow.mmd"));
         assert!(should_sync("路线.mind.mmd"));
         assert!(!should_sync("其他.mmd"));

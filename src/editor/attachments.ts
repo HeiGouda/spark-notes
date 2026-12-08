@@ -6,6 +6,7 @@ import type { EditorView, NodeView } from "@milkdown/kit/prose/view";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import type { Node } from "@milkdown/kit/prose/model";
 import { openImageLightbox } from "./imageLightbox";
+import { DRAG_MIME } from "../lib/treeDrag";
 
 /** 保存好的附件：link 为相对笔记所在目录的路径 */
 export interface SavedAttachment {
@@ -142,6 +143,7 @@ export function handlePaste(host: AttachmentHost) {
 
 export function handleDrop(host: AttachmentHost) {
   return (view: EditorView, event: DragEvent, _slice: unknown, moved: boolean): boolean => {
+    if (event.dataTransfer?.types.includes(DRAG_MIME)) return false;
     const files = clipboardFiles(event.dataTransfer);
     if (moved || !files.length) return false;
     event.preventDefault();

@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import type { TreeNode } from "../../lib/api";
 import Icon from "../Icon.vue";
 import StatusLine from "../StatusLine.vue";
-import { DOC_TAG, docKind, type DocKind } from "../../lib/doctype";
+import { DOC_TAG, docKind, fileNameClass, isImagePath, type DocKind } from "../../lib/doctype";
 import type { IconName } from "../icons";
 import { favoriteNotes, folderItems, folderLabel, timeLabel } from "../browse";
 import { useMobile } from "../store";
@@ -29,10 +29,20 @@ function kindOf(n: TreeNode): DocKind {
 /** 表格簿在磁盘上是文件夹，但这里像文件一样直接打开 */
 const isFolder = (n: TreeNode) => n.isDir && !n.book;
 
+function nameClass(n: TreeNode) {
+  return isFolder(n) ? undefined : fileNameClass(n.path, !!n.book);
+}
+
 function iconOf(n: TreeNode): IconName {
   if (n.book) return "book";
+  if (isImagePath(n.path)) return "image";
   const k = kindOf(n);
   return k === "note" ? "note" : k;
+}
+
+/** 图片只能看，长按不出现删除 */
+function canDelete(n: TreeNode): boolean {
+  return !isImagePath(n.path);
 }
 
 function openNode(n: TreeNode) {
@@ -51,6 +61,7 @@ let held = false;
 function holdStart(n: TreeNode) {
   held = false;
   clearTimeout(holdTimer);
+  if (!canDelete(n)) return;
   holdTimer = window.setTimeout(() => {
     held = true;
     menu.value = n;
@@ -167,20 +178,20 @@ function onTouchEnd() {
       <template v-else>
         <template v-if="favs.length">
           <div class="sec">收藏</div>
-          <button v-for="n in favs" :key="'fav-' + n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="menu = n">
+          <button v-for="n in favs" :key="'fav-' + n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
             <span class="ic"><Icon :name="iconOf(n)" :size="20" /></span>
             <span class="main">
-              <div class="name">{{ n.name }}<span v-if="DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
+              <div class="name" :class="nameClass(n)">{{ n.name }}<span v-if="DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
               <div class="sub">{{ folderLabel(n.path) }} · {{ timeLabel(n.modifiedMs) }}</div>
             </span>
             <span class="end star"><Icon name="star" :size="14" /></span>
           </button>
           <div class="sec">全部</div>
         </template>
-        <button v-for="n in items" :key="n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="menu = n">
+        <button v-for="n in items" :key="n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
           <span class="ic"><Icon :name="isFolder(n) ? 'folder' : iconOf(n)" :size="20" /></span>
           <span class="main">
-            <div class="name">{{ n.name }}<span v-if="!n.isDir && DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
+            <div class="name" :class="nameClass(n)">{{ n.name }}<span v-if="!n.isDir && DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
             <div class="sub">{{ isFolder(n) ? `${n.children.length} 项` : n.book ? `${n.children.length} 张表 · ${timeLabel(n.modifiedMs)}` : timeLabel(n.modifiedMs) }}</div>
           </span>
           <span class="end">
@@ -199,7 +210,7 @@ function onTouchEnd() {
         <div class="row" style="border: 0">
           <span class="ic"><Icon :name="isFolder(menu) ? 'folder' : iconOf(menu)" :size="20" /></span>
           <span class="main">
-            <div class="name">{{ menu.name }}</div>
+            <div class="name" :class="nameClass(menu)">{{ menu.name }}</div>
             <div class="sub">{{ kindLabel(menu) }} · {{ folderLabel(menu.path) }}</div>
           </span>
         </div>

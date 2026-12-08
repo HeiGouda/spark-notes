@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import Icon from "../Icon.vue";
 import { back } from "../nav";
-import { DOC_TAG, docKind } from "../../lib/doctype";
+import { DOC_TAG, docKind, isImagePath } from "../../lib/doctype";
 import type { IconName } from "../icons";
 import { folderLabel, recentOpened, timeLabel } from "../browse";
 import { useMobile } from "../store";
@@ -14,6 +14,7 @@ const notes = computed(() => recentOpened(store.tree, store.currentId ? (store.r
 
 function iconOf(path: string): IconName {
   if (isBookPath(path)) return "book";
+  if (isImagePath(path)) return "image";
   const k = docKind(path);
   return !k || k === "note" ? "note" : k;
 }

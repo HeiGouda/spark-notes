@@ -2,7 +2,8 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, isWithin, remapPath } from "../lib/api";
-import { docKind, docName, type DocKind } from "../lib/doctype";
+import { docKind, docName, isImagePath, type DocKind, type OpenKind } from "../lib/doctype";
+import { bumpImage, forgetImageMemory, retargetImageMemory } from "../lib/imageFile";
 import { formatDate, joinFrontMatter, parseMeta, setFrontMatterTags, splitFrontMatter } from "../lib/frontmatter";
 import { applyEol, detectEol, toLf, type Eol } from "../lib/eol";
 import { bookOf, isBookPath } from "../lib/book";
@@ -17,7 +18,7 @@ export type SaveStatus = "saved" | "dirty" | "saving" | "error";
 export interface Tab {
   path: string;
   /** 思维导图和流程图没有 Front Matter，body 是整个文件（换行统一为 LF） */
-  kind: DocKind;
+  kind: OpenKind;
   /** 文件名即标题（不含扩展名） */
   name: string;
   /** 预览标签页：标题斜体，单击其他笔记时被替换；编辑或双击后固定 */
@@ -110,9 +111,32 @@ export const useTabsStore = defineStore("tabs", () => {
    * 打开笔记。`preview` 为 true 时（文件树单击）复用现有的预览标签页；
    * 已打开的笔记只激活，若以固定方式打开则同时固定。
    */
+  /** 图片不是笔记：不读进编辑器，单击就是固定标签 */
+  function openImage(path: string, record: boolean): void {
+    const existing = find(path);
+    if (existing) {
+      existing.preview = false;
+      existing.kind = "image";
+      existing.name = nameOf(path);
+      setActive(path, record);
+      return;
+    }
+    const tab: Tab = {
+      path, kind: "image", name: nameOf(path), preview: false, frontMatter: "", savedFrontMatter: "", eol: "\n",
+      body: "", savedBody: "", tags: [], created: null, status: "saved", error: null, savedAt: null,
+    };
+    const at = tabs.value.findIndex((t) => t.path === activePath.value);
+    tabs.value.splice(at >= 0 ? at + 1 : tabs.value.length, 0, tab);
+    setActive(path, record);
+  }
+
   async function open(path: string, opts: { preview?: boolean; record?: boolean } = {}): Promise<boolean> {
     // 表格簿本身不是文件：打开它停在上次看的那张表（表格簿总是以固定标签页打开）
     if (isBookPath(path)) return useBookStore().openBook(path);
+    if (isImagePath(path)) {
+      openImage(path, opts.record ?? true);
+      return true;
+    }
     const preview = opts.preview ?? false;
     const existing = find(path);
     if (existing) {
@@ -228,6 +252,8 @@ export const useTabsStore = defineStore("tabs", () => {
 
   /** 立即保存；返回是否成功（没有改动也算成功） */
   async function save(path: string): Promise<boolean> {
+    const early = find(path);
+    if (early?.kind === "image") return true;
     useEditorStore().pull(path);
     cancelTimer(path);
     const running = inflight.get(path);
@@ -236,7 +262,7 @@ export const useTabsStore = defineStore("tabs", () => {
     }
     const tab = find(path);
     const vault = useVaultStore();
-    if (!tab || !vault.root) return true;
+    if (!tab || !vault.root || tab.kind === "image") return true;
     // 草稿在磁盘上还没有文件，关闭即丢弃，不能按路径写出去
     if (tab.draft) return true;
     if (unchanged(tab) && tab.status !== "error") return true;
@@ -377,6 +403,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   /** 文件或文件夹改名 / 移动后，把已打开的标签页和历史指向新路径 */
   function remap(from: string, to: string) {
+    retargetImageMemory(from, to);
     for (const tab of tabs.value) {
       if (!isWithin(tab.path, from)) continue;
       const old = tab.path;
@@ -394,6 +421,13 @@ export const useTabsStore = defineStore("tabs", () => {
   async function reload(path: string) {
     const idx = tabs.value.findIndex((t) => t.path === path);
     if (idx < 0) return;
+    if (tabs.value[idx].kind === "image" || isImagePath(path)) {
+      tabs.value[idx].kind = "image";
+      tabs.value[idx].name = nameOf(path);
+      tabs.value[idx].preview = false;
+      bumpImage(path);
+      return;
+    }
     try {
       const fresh = await load(path, tabs.value[idx].preview);
       if (fresh) tabs.value.splice(idx, 1, fresh);
@@ -404,6 +438,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   /** 路径已被删除（移入回收站）：关闭其下的标签页并清理历史，不再保存 */
   function dropUnder(prefix: string) {
+    forgetImageMemory(prefix);
     for (const t of tabs.value.filter((t) => isWithin(t.path, prefix))) removeTab(t.path);
     const kept = history.value.filter((p) => !isWithin(p, prefix));
     const removedBefore = history.value.slice(0, historyIndex.value + 1).filter((p) => isWithin(p, prefix)).length;
@@ -450,6 +485,10 @@ export const useTabsStore = defineStore("tabs", () => {
     const changed = new Set(paths);
     for (const tab of [...tabs.value]) {
       if (!changed.has(tab.path) || inflight.has(tab.path)) continue;
+      if (tab.kind === "image") {
+        bumpImage(tab.path);
+        continue;
+      }
       let content: string;
       try {
         content = (await api.readNote(vault.root, tab.path)).content;

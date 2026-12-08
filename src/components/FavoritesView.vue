@@ -3,7 +3,7 @@ import { ref } from "vue";
 import Icon from "./Icon.vue";
 import { useVaultStore } from "../stores/vault";
 import { useTabsStore, nameOf } from "../stores/tabs";
-import { DOC_ICON, docKind } from "../lib/doctype";
+import { fileIcon, fileNameClass } from "../lib/doctype";
 import { bookName, isBookPath } from "../lib/book";
 import { useContextMenuStore } from "../stores/contextMenu";
 import { useUiStore } from "../stores/ui";
@@ -23,12 +23,18 @@ function isDir(path: string) {
 
 function iconOf(path: string) {
   if (vault.node(path)?.book) return "book";
-  return isDir(path) ? "folder" : DOC_ICON[docKind(path) ?? "note"];
+  return isDir(path) ? "folder" : fileIcon(path);
 }
 
 function labelOf(path: string) {
   if (isBookPath(path)) return bookName(path);
   return isDir(path) ? path.split("/").pop() : nameOf(path);
+}
+
+function nameClass(path: string) {
+  const n = vault.node(path);
+  if (n?.isDir && !n.book) return undefined;
+  return fileNameClass(path, n ? !!n.book : isBookPath(path));
 }
 
 function open(path: string, pin = false) {
@@ -76,10 +82,10 @@ function onDrop(i: number) {
       >
         <span class="spacer" />
         <Icon :name="iconOf(p)" />
-        <span class="name">{{ labelOf(p) }}</span>
+        <span class="name" :class="nameClass(p)">{{ labelOf(p) }}</span>
         <Icon class="star" name="star" sm />
       </li>
     </ul>
-    <div v-if="!vault.favoriteList.length" class="side-empty">还没有收藏。在文件树中右键笔记或文件夹即可收藏</div>
+    <div v-if="!vault.favoriteList.length" class="side-empty">还没有收藏。在文件树中右键笔记、图片或文件夹即可收藏</div>
   </div>
 </template>

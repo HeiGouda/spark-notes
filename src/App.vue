@@ -11,6 +11,7 @@ import Sidebar from "./components/Sidebar.vue";
 import FormatToolbar from "./components/FormatToolbar.vue";
 import NoteEditor from "./components/NoteEditor.vue";
 import DiagramView from "./components/DiagramView.vue";
+import ImageView from "./components/ImageView.vue";
 import StatusBar from "./components/StatusBar.vue";
 import SheetBar from "./components/SheetBar.vue";
 import ContextMenu from "./components/ContextMenu.vue";
@@ -69,7 +70,8 @@ watch(
   { immediate: true },
 );
 const chatShown = computed(() => ui.chatOpen && ui.mainView === "chat");
-const diagramShown = computed(() => !!tabs.active && tabs.active.kind !== "note");
+const diagramShown = computed(() => tabs.active?.kind === "mind" || tabs.active?.kind === "flow");
+const imageShown = computed(() => tabs.active?.kind === "image");
 
 /** 最近看过的笔记继续留着编辑器，切回来不用重新解析长文，滚动位置也还在。恢复会话时会连续激活每一篇，那段时间先不建 */
 const WARM_NOTES = 8;
@@ -188,12 +190,13 @@ onBeforeUnmount(() => {
         <ShelfView v-if="ui.shelfOpen" />
         <BookView v-else-if="reading.showingBook && reading.activeBook" :key="reading.activeBook.id" />
         <template v-else>
-        <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown && !ui.chromeHidden" />
+        <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown && !imageShown && !ui.chromeHidden" />
         <DiagramView v-if="tabs.active && diagramShown" v-show="!chatShown" :key="tabs.active.path" :tab="tabs.active" />
+        <ImageView v-if="tabs.active && imageShown" v-show="!chatShown" :key="tabs.active.path" :path="tabs.active.path" />
         <!-- 切到 AI 对话或别的笔记时，编辑器只隐藏不销毁，留下光标和阅读位置 -->
         <NoteEditor v-for="tab in shownNotes" v-show="tab.path === tabs.activePath && !chatShown" :key="tab.path" :tab="tab" />
         <div v-if="!tabs.active && !chatShown" class="main-empty">在左侧选择一篇笔记</div>
-        <FindBar v-if="tabs.active && !chatShown" />
+        <FindBar v-if="tabs.active && !imageShown && !chatShown" />
         <SheetBar v-if="book.activeBook && !chatShown" />
         <ChatView v-if="ui.chatOpen" v-show="chatShown" />
         </template>
