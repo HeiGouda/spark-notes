@@ -208,10 +208,10 @@ function openVisual(visual: HTMLElement | SVGElement, label: string): Session {
       if (!moved) closeImageLightbox();
     },
     onKey: (e) => {
-      if (e.key !== "Escape") return;
+      // 灯箱开着时按键只留给灯箱，避免背后的导图把节点删掉或进入编辑
       e.preventDefault();
-      e.stopPropagation();
-      closeImageLightbox();
+      e.stopImmediatePropagation();
+      if (e.key === "Escape") closeImageLightbox();
     },
   };
   session = s;

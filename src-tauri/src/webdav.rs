@@ -1592,6 +1592,8 @@ mod tests {
         assert!(should_sync("路线.mind.mmd"));
         assert!(!should_sync("其他.mmd"));
         assert!(should_sync("周报.assets/a.png"));
+        assert!(should_sync("读书笔记.mind.assets/a.png"));
+        assert!(!should_sync("读书笔记.mind.assets"));
         assert!(should_sync("工作/周报.book/.book.json"));
         assert!(should_sync("工作/周报.book/本周.md"));
         assert!(!should_sync("工作/.book.json"));

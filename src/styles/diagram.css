@@ -22,21 +22,28 @@
 .diagram-marquee { fill: color-mix(in srgb, var(--accent) 8%, transparent); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none }
 .diagram-canvas svg { display: block; user-select: none }
 
-/* 节点文字输入框：平时透明地放在选中的节点上承接键盘输入（包括输入法），编辑时显示出来 */
-.diagram-input { position: absolute; z-index: 2; box-sizing: border-box; margin: 0; border: 0; outline: none; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: transparent; font-family: var(--f-ui); opacity: 0; pointer-events: none; white-space: nowrap }
-.diagram-input.is-editing { opacity: 1; pointer-events: auto; color: var(--ink); caret-color: var(--accent); background: var(--paper); border-radius: 5px; box-shadow: 0 0 0 2px var(--accent), 0 4px 14px rgba(0, 0, 0, .12) }
+/* 节点文字输入框：平时透明地叠在选中节点上承接键盘（包括输入法），编辑时显示出来。
+   挂在 body 上，用 fixed 对齐视口。留在可滚动的画布里时，Windows 会间歇把候选窗画到窗口左上角。
+   不能用 opacity:0 或 overflow:hidden，读不到光标时候选窗同样会钉在左上角。也不要加 clip-path。 */
+.diagram-input { position: fixed; z-index: 2; box-sizing: border-box; margin: 0; border: 0; outline: none; resize: none; overflow: auto; background: transparent; color: transparent; caret-color: transparent; font-family: var(--f-ui); opacity: 1; pointer-events: none; white-space: nowrap }
+.diagram-input:not(.is-editing)::selection { background: transparent; color: transparent }
+.diagram-input.is-editing { pointer-events: auto; color: var(--ink); caret-color: var(--accent); background: var(--paper); border-radius: 5px; box-shadow: 0 0 0 2px var(--accent), 0 4px 14px rgba(0, 0, 0, .12) }
 
 /* 思维导图：节点颜色由编辑器按配色方案和节点样式算好，放在 --n-* 变量里 */
 .mind-link { fill: none; stroke: var(--line-strong); stroke-width: 1.6 }
 .mind-link.is-bone { stroke-width: 2.2 }
 .mind-spine { fill: none; stroke-width: 3.2; stroke-linecap: round }
-.mind-bracket { fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.mind-bracket { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
 .mind-node { cursor: pointer }
 .mind-box { fill: var(--n-fill); stroke: var(--n-stroke); stroke-width: 1.2 }
 .mind-box.is-plain { fill: transparent; stroke: none }
 .mind-box.is-summary { stroke-dasharray: 4 3 }
-.mind-underline { stroke: var(--n-line); stroke-width: 1.4 }
 .mind-text { font-family: var(--f-ui); fill: var(--n-text) }
+.mind-photo { overflow: visible }
+.mind-photo-html { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent }
+.mind-photo-html img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: auto }
+.mind-photo-miss rect { fill: color-mix(in srgb, var(--muted) 14%, var(--paper)); stroke: var(--line); stroke-width: 1 }
+.mind-photo-miss text { fill: var(--muted); font: 12px var(--f-ui) }
 .mind-hit { fill: var(--hl); opacity: .8; pointer-events: none }
 .mind-focus { fill: none; stroke: var(--accent); stroke-width: 2 }
 .mind-focus.is-anchor { stroke-width: 2.6 }
@@ -44,9 +51,22 @@
 .diagram-canvas:not(.is-exporting) .mind-node.drop-child .mind-box { stroke: var(--accent); stroke-width: 2; fill: var(--accent-soft) }
 .diagram-canvas:not(.is-exporting) .mind-node.depth-0.drop-child .mind-box { fill: var(--n-fill) }
 .mind-drop-line { fill: var(--accent) }
-.mind-badge circle { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.2 }
-.mind-badge text { fill: var(--muted); font: 10.5px var(--f-ui) }
+.mind-badge { cursor: pointer }
+.mind-badge circle { fill: var(--paper); stroke: var(--line); stroke-width: 1 }
+.mind-badge circle.mind-badge-hit { fill: transparent; stroke: none }
+.mind-badge text { fill: var(--muted); font: 8px var(--f-ui); pointer-events: none }
+.mind-fold-mark { fill: none; stroke: var(--muted); stroke-width: 1.15; stroke-linecap: round; pointer-events: none }
 .mind-badge:hover circle { stroke: var(--accent) }
+.mind-badge:hover circle.mind-badge-hit { stroke: none }
+.mind-badge:hover .mind-fold-mark { stroke: var(--accent) }
+.mind-badge:hover text { fill: var(--accent) }
+.diagram-canvas.is-exporting .mind-badge.is-open { display: none }
+.mind-handle { fill: transparent; stroke: none }
+.mind-handle.is-e, .mind-handle.is-w { cursor: ew-resize }
+.mind-handle.is-n, .mind-handle.is-s { cursor: ns-resize }
+.mind-handle.is-nw, .mind-handle.is-se { cursor: nwse-resize }
+.mind-handle.is-ne, .mind-handle.is-sw { cursor: nesw-resize }
+.diagram-canvas.is-exporting .mind-handles { display: none }
 .mind-ghost { position: absolute; z-index: 3; padding: 3px 8px; border-radius: 4px; background: var(--accent); color: var(--paper); font-size: 12px; pointer-events: none; white-space: nowrap }
 
 /* 流程图 */
@@ -149,6 +169,8 @@
 .dpop.dcanvas { left: auto; right: 0; width: 340px; max-height: calc(100vh - 140px); overflow: auto }
 .dpop .dp-pal { width: 200px }
 .dpop.dp-list { display: flex; flex-direction: column; min-width: 128px; padding: 4px 0 }
+.dpop.dp-sizes { min-width: 72px; max-height: 280px; overflow: auto }
+.dp-sizes .dp-item { font-variant-numeric: tabular-nums }
 .dp-item { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border: 0; background: none; color: var(--ink); font: 12.5px var(--f-ui); text-align: left; white-space: nowrap; cursor: pointer }
 .dp-item:hover:not(:disabled) { background: var(--hover) }
 .dp-item.on { color: var(--accent); font-weight: 600 }

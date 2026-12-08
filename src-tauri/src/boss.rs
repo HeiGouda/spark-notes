@@ -227,6 +227,32 @@ fn snapshot(app: &AppHandle) -> Result<Snapshot, String> {
     })
 }
 
+/// 任务栏按钮只有 Windows 能藏。其它系统没有这项，调用直接成功。
+fn set_skip_taskbar(win: &tauri::WebviewWindow, skip: bool) -> Result<(), tauri::Error> {
+    #[cfg(windows)]
+    {
+        win.set_skip_taskbar(skip)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (win, skip);
+        Ok(())
+    }
+}
+
+/// 从最小化恢复。手机端没有这项窗口操作。
+fn unminimize(win: &tauri::WebviewWindow) -> Result<(), tauri::Error> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        win.unminimize()
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = win;
+        Ok(())
+    }
+}
+
 fn hide_shown(app: &AppHandle, shown: &[String], skip: bool) -> Result<(), String> {
     let mut hid = Vec::new();
     for label in shown {
@@ -234,13 +260,13 @@ fn hide_shown(app: &AppHandle, shown: &[String], skip: bool) -> Result<(), Strin
             continue;
         };
         if skip {
-            if let Err(e) = win.set_skip_taskbar(true) {
+            if let Err(e) = set_skip_taskbar(&win, true) {
                 restore(app, &hid);
                 return Err(format!("隐藏任务栏按钮失败：{e}"));
             }
         }
         if let Err(e) = win.hide() {
-            let _ = win.set_skip_taskbar(false);
+            let _ = set_skip_taskbar(&win, false);
             restore(app, &hid);
             return Err(format!("隐藏窗口失败：{e}"));
         }
@@ -255,10 +281,9 @@ fn show_labels(app: &AppHandle, labels: &[String], focus: Option<&str>) -> Resul
         let Some(win) = app.get_webview_window(label) else {
             continue;
         };
-        win.set_skip_taskbar(false)
-            .map_err(|e| format!("恢复任务栏按钮失败：{e}"))?;
+        set_skip_taskbar(&win, false).map_err(|e| format!("恢复任务栏按钮失败：{e}"))?;
         win.show().map_err(|e| format!("恢复窗口失败：{e}"))?;
-        win.unminimize().map_err(|e| format!("恢复窗口失败：{e}"))?;
+        unminimize(&win).map_err(|e| format!("恢复窗口失败：{e}"))?;
         shown.push(label.clone());
     }
     let focus_label = shown
@@ -279,8 +304,7 @@ fn show_labels(app: &AppHandle, labels: &[String], focus: Option<&str>) -> Resul
 fn skip_taskbar_for(app: &AppHandle, labels: &[String]) -> Result<(), String> {
     for label in labels {
         if let Some(win) = app.get_webview_window(label) {
-            win.set_skip_taskbar(true)
-                .map_err(|e| format!("隐藏任务栏按钮失败：{e}"))?;
+            set_skip_taskbar(&win, true).map_err(|e| format!("隐藏任务栏按钮失败：{e}"))?;
         }
     }
     Ok(())
@@ -289,9 +313,9 @@ fn skip_taskbar_for(app: &AppHandle, labels: &[String]) -> Result<(), String> {
 fn restore(app: &AppHandle, labels: &[String]) {
     for label in labels {
         if let Some(win) = app.get_webview_window(label) {
-            let _ = win.set_skip_taskbar(false);
+            let _ = set_skip_taskbar(&win, false);
             let _ = win.show();
-            let _ = win.unminimize();
+            let _ = unminimize(&win);
         }
     }
 }

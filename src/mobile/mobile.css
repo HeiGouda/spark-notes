@@ -382,6 +382,9 @@ mark { background: var(--hl); color: inherit; font-weight: 600; border-radius: 2
 .issue li:last-child { border-bottom: 0; }
 .diagram-canvas { touch-action: none; }
 .diagram-canvas svg { position: absolute; top: 0; left: 0; }
+.diagram-stage { position: absolute; top: 0; left: 0; }
+/* 盖在导图上的节点图片。不进 SVG foreignObject，安卓 WebView 里那一层经常是空白 */
+.mind-photo-img { position: absolute; z-index: 1; margin: 0; max-width: none; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
 
 /* 图片全屏 */
 .imgfull { position: fixed; inset: 0; z-index: 20; background: #111; overflow: hidden; touch-action: none; }
@@ -481,6 +484,7 @@ mark { background: var(--hl); color: inherit; font-weight: 600; border-radius: 2
   .read .tag, .read-body :not(pre) > code, .read-body blockquote { background: var(--hover); }
   .read-body a { border-bottom-color: var(--line-strong); }
   .shelf-book .cover .pb { background: var(--paper); }
+  .mind-photo-miss rect { fill: var(--hover); stroke: var(--line); }
 }
 /* ── 书源（prototype/book-source.html 的样式，落到真机上） ── */
 .chip.on { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 600; }

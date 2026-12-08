@@ -200,7 +200,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 复制一张表：副本叫“原名 副本”（重名时加序号），排在原表后面；笔记的附件一并复制
+/// 复制一张表：副本叫“原名 副本”（重名时加序号），排在原表后面；笔记和思维导图的附件一并复制
 pub fn duplicate_sheet(root: &Path, rel: &str) -> Result<String, String> {
     let book_rel = parent_book(rel).ok_or_else(|| format!("不在表格簿里：{rel}"))?;
     let dir = book_dir(root, book_rel)?;
@@ -215,12 +215,19 @@ pub fn duplicate_sheet(root: &Path, rel: &str) -> Result<String, String> {
         .expect("unbounded range");
     let file = format!("{new_stem}{}", kind.ext());
     let dst = dir.join(&file);
-    if kind == DocKind::Note {
-        let content = fs::read_to_string(&src).map_err(|e| format!("读取笔记失败 {rel}：{e}"))?;
+    if matches!(kind, DocKind::Note | DocKind::Mind) {
+        let label = if kind == DocKind::Mind { "思维导图" } else { "笔记" };
+        let content = fs::read_to_string(&src).map_err(|e| format!("读取{label}失败 {rel}：{e}"))?;
         let assets = crate::fsops::assets_dir(&src);
         let content = if assets.is_dir() {
             copy_dir(&assets, &crate::fsops::assets_dir(&dst))?;
-            rewrite_asset_refs(&content, &stem, &new_stem)
+            let old_assets = crate::fsops::asset_stem(&src);
+            let new_assets = crate::fsops::asset_stem(&dst);
+            if kind == DocKind::Mind {
+                crate::fsops::rewrite_mind_asset_refs(&content, &old_assets, &new_assets)
+            } else {
+                rewrite_asset_refs(&content, &old_assets, &new_assets)
+            }
         } else {
             content
         };
@@ -373,6 +380,22 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("表 1 副本.md")).unwrap(), "图 ![](表 1 副本.assets/a.png)\n");
         assert!(dir.join("表 1 副本.assets/a.png").is_file());
         assert!(dir.join("表 1.assets/a.png").is_file());
+    }
+
+    #[test]
+    fn duplicate_mind_sheet_copies_mind_assets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let book = create_book(tmp.path(), "", Some("簿")).unwrap();
+        create_sheet(tmp.path(), &book, DocKind::Mind, Some("导图")).unwrap();
+        let dir = tmp.path().join(&book);
+        fs::write(dir.join("导图.mind.mmd"), "mindmap\n  %% spark: image=导图.mind.assets/a.png\n  根\n").unwrap();
+        fs::create_dir_all(dir.join("导图.mind.assets")).unwrap();
+        fs::write(dir.join("导图.mind.assets/a.png"), "x").unwrap();
+        assert_eq!(duplicate_sheet(tmp.path(), "簿.book/导图.mind.mmd").unwrap(), "簿.book/导图 副本.mind.mmd");
+        assert!(dir.join("导图 副本.mind.assets/a.png").is_file());
+        assert!(dir.join("导图.mind.assets/a.png").is_file());
+        let content = fs::read_to_string(dir.join("导图 副本.mind.mmd")).unwrap();
+        assert!(content.contains("导图%20副本.mind.assets/a.png"), "{content}");
     }
 
     #[test]

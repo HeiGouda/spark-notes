@@ -112,6 +112,17 @@ export const PALETTE: { name: PaletteName; label: string; light: string; dark: s
   { name: "ink", label: "墨", light: "#3A3F4B", dark: "#C9CDD6" },
 ];
 
+/** 思维导图连线没手动设色时用的黑色 */
+export const MIND_LINK_BLACK = "#000000";
+
+/**
+ * 父节点连到这个节点的颜色。节点自己的 linecolor 优先，其次整张图的 linecolor，否则黑色。
+ * 不跟着配色方案。彩虹方案以前让同一分支的连线共用一个强调色，那是按分支序号算的，不是父节点样式往下传。
+ */
+export function mindLinkColor(node: NodeStyle | undefined, canvas: string | undefined, dark: boolean): string {
+  return resolveColor(node?.linecolor, dark) ?? resolveColor(canvas, dark) ?? MIND_LINK_BLACK;
+}
+
 /** 色板名称按当前主题取色；取色器选的 #rrggbb 原样返回 */
 export function resolveColor(v: string | undefined, dark: boolean): string | undefined {
   if (!v) return undefined;
@@ -124,7 +135,7 @@ export interface NodeColors {
   fill: string;
   stroke: string;
   text: string;
-  /** 连到这个节点的连线、二级及以下的下划线 */
+  /** 配色方案给出的连线色。树干连线不读这里，见 mindLinkColor */
   line: string;
 }
 
@@ -145,6 +156,19 @@ export function mindNodeColors(c: SchemeColors, depth: number, branch: number, s
   };
 }
 
+/**
+ * 概要括号的颜色。用概要节点自己的连线色或描边，不用配色方案里那条浅灰
+ * （树干以前也是这个颜色，括号会和连线糊在一起）。
+ * 节点单独设了连线色就用那个；否则描边或方案连线色只要不是那条浅灰就用；
+ * 都还是浅灰时改用文字色，浅色主题是深字，深色主题是浅字。
+ */
+export function summaryBracketColor(node: NodeColors, schemeLine: string, ownLink?: string): string {
+  if (ownLink) return ownLink;
+  if (node.stroke && node.stroke !== "none" && node.stroke !== schemeLine) return node.stroke;
+  if (node.line && node.line !== schemeLine) return node.line;
+  return node.text;
+}
+
 export function flowNodeColors(c: SchemeColors, diamond: boolean, style: NodeStyle | undefined, dark: boolean): Omit<NodeColors, "line"> {
   return {
     fill: resolveColor(style?.bg, dark) ?? (diamond ? c.soft : c.main),
@@ -153,8 +177,20 @@ export function flowNodeColors(c: SchemeColors, diamond: boolean, style: NodeSty
   };
 }
 
-/** 字号四档相对默认字号的倍数 */
+/** 字号四档相对默认字号的倍数。旧文件里的小 / 中 / 大 / 特大仍用这个 */
 export const SIZE_SCALE = { s: 0.85, m: 1, l: 1.2, xl: 1.45 } as const;
+
+/** 节点字号（像素）。数字是绝对值；四档仍按这一层的默认字号放大 */
+export function scaledFont(size: NodeStyle["size"], base: number): number {
+  if (typeof size === "number") return size;
+  return Math.round(base * SIZE_SCALE[size ?? "m"]);
+}
+
+/** 内边距随字号一起缩放的倍数 */
+export function sizeScale(size: NodeStyle["size"], base: number): number {
+  if (typeof size === "number") return size / base;
+  return SIZE_SCALE[size ?? "m"];
+}
 
 /** 主题间距三档相对标准间距的倍数 */
 export const SPACING_SCALE = { compact: 0.6, standard: 1, loose: 1.5 } as const;

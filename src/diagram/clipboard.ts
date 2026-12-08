@@ -5,7 +5,7 @@ import type { FlowFragment } from "./flowchart";
  * 图的剪贴板（需求文档 5.18）：Spark 里复制粘贴时保留节点的样式、子节点和连线，
  * 同时往系统剪贴板写一份纯文字。粘贴时系统剪贴板里的文字还是这份，就用保留下来的完整内容，否则按外部文字处理。
  */
-type Clip = { kind: "mind"; text: string; trees: MindNode[] } | { kind: "flow"; text: string; frag: FlowFragment };
+type Clip = { kind: "mind"; text: string; trees: MindNode[]; /** 复制时所在的思维导图，跨图粘贴时用来找到图片文件 */ from?: string } | { kind: "flow"; text: string; frag: FlowFragment };
 
 let last: Clip | null = null;
 

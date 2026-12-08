@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import Icon from "./Icon.vue";
 import DiagramPreview from "./DiagramPreview.vue";
+import { imageLightboxOpen } from "../editor/imageLightbox";
 import { api } from "../lib/api";
 import { diffLines, type DiffLine } from "../lib/diff";
 import { formatGitWhen } from "../lib/gitTime";
@@ -90,6 +91,7 @@ async function restore() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (imageLightboxOpen()) return;
   if (!ui.historyOpen || e.key !== "Escape") return;
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -117,7 +119,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
         </ul>
         <div class="hist-preview">
           <!-- 图不提供对比：界面上不显示 Mermaid 文本（需求文档 5.8） -->
-          <DiagramPreview v-if="diagramKind" :key="selected" :kind="diagramKind" :text="preview" :name="tabs.active?.name ?? ''" />
+          <DiagramPreview v-if="diagramKind" :key="selected" :kind="diagramKind" :text="preview" :name="tabs.active?.name ?? ''" :path="tabs.active?.path ?? ''" />
           <pre v-else-if="!compare" class="hist-text">{{ preview }}</pre>
           <div v-else class="hist-text">
             <div v-for="(line, i) in diff" :key="i" class="diff-line" :class="line.kind"><span class="diff-mark">{{ line.kind === "add" ? "+" : line.kind === "del" ? "−" : " " }}</span>{{ line.text }}</div>

@@ -479,6 +479,11 @@ fn attachment_import(root: String, note: String, source: String) -> Result<Strin
 }
 
 #[tauri::command]
+fn attachment_copy(root: String, src_note: String, link: String, dst_note: String) -> Result<String, String> {
+    fsops::copy_attachment(Path::new(&root), &src_note, &link, &dst_note)
+}
+
+#[tauri::command]
 fn vault_config_read(root: String, name: String) -> Result<Option<String>, String> {
     fsops::config_read(Path::new(&root), &name)
 }
@@ -836,6 +841,8 @@ fn browser_shortcut_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R>
             if payload.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
             }
+            // 页面出来之后再报一次窗口位置。创建时若没赶上 WM_MOVE，候选窗会一直停在左上角
+            let _ = webview.with_webview(|platform| notify_ime_platform(&platform));
             let label = webview.label().to_string();
             let mut states = shortcut_states()
                 .lock()
@@ -879,6 +886,12 @@ fn shortcut_states() -> &'static Mutex<HashMap<String, u8>> {
 }
 
 #[cfg(windows)]
+fn notify_ime_platform(platform: &tauri::webview::PlatformWebview) {
+    // 透明无边框窗口里，WebView2 偶发还把输入法锚在 (0, 0)
+    let _ = unsafe { platform.controller().NotifyParentWindowPositionChanged() };
+}
+
+#[cfg(windows)]
 fn disable_browser_accelerators(
     platform: &tauri::webview::PlatformWebview,
 ) -> windows_core::Result<()> {
@@ -891,6 +904,19 @@ fn disable_browser_accelerators(
         settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
     }
     Ok(())
+}
+
+/// 组字开始时由页面调用：把父窗口的屏幕位置交给 WebView2，候选窗才能离开左上角。
+#[tauri::command]
+fn ime_anchor(webview: tauri::Webview) {
+    #[cfg(windows)]
+    {
+        let _ = webview.with_webview(|platform| notify_ime_platform(&platform));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -908,6 +934,22 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     #[cfg(windows)]
     let builder = builder.plugin(browser_shortcut_plugin::<tauri::Wry>());
+    // 移动、缩放、聚焦、换屏幕时再报一次。只在拖动窗口时上报的话，候选窗仍会偶发停在左上角
+    #[cfg(windows)]
+    let builder = builder.on_window_event(|window, event| {
+        let refresh = matches!(
+            event,
+            tauri::WindowEvent::Focused(true)
+                | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. }
+        );
+        if !refresh {
+            return;
+        }
+        for webview in window.webviews() {
+            let _ = webview.with_webview(|platform| notify_ime_platform(&platform));
+        }
+    });
     #[cfg(target_os = "android")]
     let builder = builder.plugin(secret_android::init());
     #[cfg(target_os = "macos")]
@@ -921,6 +963,7 @@ pub fn run() {
     });
     builder
         .invoke_handler(tauri::generate_handler![
+            ime_anchor,
             boss::boss_set_armed,
             boss::boss_toggle,
             boss::boss_reveal,
@@ -967,6 +1010,7 @@ pub fn run() {
             entry_open_external,
             attachment_save,
             attachment_import,
+            attachment_copy,
             vault_config_read,
             vault_config_write,
             git_status,

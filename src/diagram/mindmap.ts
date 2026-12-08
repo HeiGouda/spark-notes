@@ -13,6 +13,22 @@ export interface MindNode {
   /** 紧挨在这个节点前面的注释行（含 `%%`），保存时原样写回 */
   comments: string[];
   style?: NodeStyle;
+  /** 手动调整的宽度；没有时按文字自动算 */
+  w?: number;
+  /** 手动调整的最小高度；画出来不会矮于换行后的文字 */
+  h?: number;
+  /**
+   * 相对这张图所在目录的图片路径，如 `读书笔记.mind.assets/a.png`。
+   * 同一张图里复制、克隆共用这一条路径，不另存一份文件。
+   */
+  image?: string;
+  /**
+   * 图片的原始像素，写在 `%% spark:` 的 `iw` / `ih` 上。
+   * 这不是节点的手动宽度 `w`：没拉过宽度时最长边不超过 200，小图不放大；拉过宽度时按那个宽度缩放。
+   * 记在文件里是为了重新打开时第一帧就能按这个尺寸排版，不必等图片加载。
+   */
+  iw?: number;
+  ih?: number;
   /** 概要：概括 children 中从 from 到 to 的一段 */
   summaries?: MindSummary[];
 }
@@ -76,7 +92,7 @@ export function parseMind(text: string, fallbackRoot: string): ParseResult<MindD
   /** 每层的节点，以及这个节点在父节点下是第几个普通子节点之后（用于核对概要范围） */
   const stack: { indent: number; node: MindNode }[] = [];
   let pending: string[] = [];
-  let spark = null as { style: NodeStyle; summary?: number } | null;
+  let spark = null as { style: NodeStyle; summary?: number; w?: number; h?: number; image?: string; iw?: number; ih?: number } | null;
   let first = true;
   for (i++; i < lines.length; i++) {
     const line = lines[i];
@@ -84,8 +100,19 @@ export function parseMind(text: string, fallbackRoot: string): ParseResult<MindD
     if (!t) continue;
     if (isSparkLine(t)) {
       const info = parseSpark(t);
+      const style = { ...info.style };
+      // 第一行 spark 是整张图的设置。linecolor 写在这里表示默认连线色，不要套到紧接着的根节点上
+      if (first) delete style.linecolor;
       if (first) Object.assign(canvas, info.canvas);
-      spark = { style: { ...spark?.style, ...info.style }, summary: info.summary ?? spark?.summary };
+      spark = {
+        style: { ...spark?.style, ...style },
+        summary: info.summary ?? spark?.summary,
+        w: info.size?.w ?? spark?.w,
+        h: info.size ? info.size.h : spark?.h,
+        image: info.image ?? spark?.image,
+        iw: info.iw ?? spark?.iw,
+        ih: info.ih ?? spark?.ih,
+      };
       first = false;
       continue;
     }
@@ -107,6 +134,15 @@ export function parseMind(text: string, fallbackRoot: string): ParseResult<MindD
     const indent = line.length - line.trimStart().length;
     const node: MindNode = { id: newMindId(), text: body, children: [], comments: pending };
     if (spark && Object.keys(spark.style).length) node.style = spark.style;
+    if (spark?.w) node.w = spark.w;
+    if (spark?.h) node.h = spark.h;
+    if (spark?.image) {
+      node.image = spark.image;
+      if (spark.iw && spark.ih) {
+        node.iw = spark.iw;
+        node.ih = spark.ih;
+      }
+    }
     const summary = spark?.summary;
     pending = [];
     spark = null;
@@ -141,9 +177,11 @@ export function cleanMindText(text: string): string {
   return text.split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || "未命名";
 }
 
-/** 写进文件的节点文字：会被 Mermaid 当成形状、图标、样式类或注释的文字，以及多行文字加引号 */
-export function mindTextOut(text: string): string {
-  const t = cleanMindText(text);
+/** 写进文件的节点文字：会被 Mermaid 当成形状、图标、样式类或注释的文字，以及多行文字加引号。带图片且没有说明时写成 `[""]`，避免被收成“未命名” */
+export function mindTextOut(text: string, keepEmpty = false): string {
+  const cleaned = text.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+  const t = cleaned || (keepEmpty ? "" : "未命名");
+  if (!t) return '[""]';
   if (/[()[\]{}"\n]/.test(t) || t.includes(":::") || t.startsWith("%%") || t.startsWith("::")) return `[${quoteText(t)}]`;
   return t;
 }
@@ -161,9 +199,10 @@ export function serializeMind(doc: MindDoc): string {
   const walk = (node: MindNode, depth: number, summary?: number) => {
     const pad = "  ".repeat(depth + 1);
     for (const c of node.comments) out.push(pad + c);
-    const spark = formatNode(node.style, { summary });
+    const size = node.w || node.h ? { w: node.w, h: node.h } : undefined;
+    const spark = formatNode(node.style, { summary, size, image: node.image, iw: node.iw, ih: node.ih });
     if (spark) out.push(pad + spark);
-    out.push(pad + mindTextOut(node.text));
+    out.push(pad + mindTextOut(node.text, !!node.image));
     for (const child of node.children) {
       walk(child, depth + 1);
       for (const s of node.summaries ?? []) {
@@ -360,19 +399,64 @@ export function moveMind(doc: MindDoc, id: string, newParentId: string, index: n
   return true;
 }
 
-/** 给同一父节点下的一段相邻普通子节点建概要，返回概要节点 id */
-export function addSummary(doc: MindDoc, ids: string[], text: string): string | null {
-  if (!ids.length) return null;
-  const parent = parentOf(doc, ids[0]);
-  if (!parent) return null;
-  const idx = ids.map((id) => parent.children.findIndex((c) => c.id === id));
-  if (idx.some((i) => i < 0)) return null;
-  const node = mindNode(text);
-  (parent.summaries ??= []).push({
-    from: parent.children[Math.min(...idx)].id,
-    to: parent.children[Math.max(...idx)].id,
-    node,
+/**
+ * 选中节点对应的那一段同级节点。
+ * 同一父节点下取最前到最后（中间没选中的也算进去）。
+ * 不在同一层时，改成包含这些节点的最近一层同级分支。
+ * 根节点、概要节点，或选中里同时有某个节点和它的子孙时，返回 null。
+ */
+export function summarySpan(doc: MindDoc, ids: string[]): { parent: MindNode; from: string; to: string } | null {
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return null;
+  const parentOfId = new Map<string, MindNode>();
+  const byId = new Map<string, MindNode>();
+  eachMind(doc.root, (n) => {
+    byId.set(n.id, n);
+    for (const c of n.children) parentOfId.set(c.id, n);
   });
+  if (uniq.some((id) => !parentOfId.has(id))) return null;
+
+  const chain = (id: string) => {
+    const out: MindNode[] = [];
+    let cur: MindNode | undefined = byId.get(id);
+    while (cur) {
+      out.push(cur);
+      cur = parentOfId.get(cur.id);
+    }
+    return out;
+  };
+  const chains = uniq.map(chain);
+  if (uniq.some((id, i) => chains.some((c, j) => j !== i && c.some((n) => n.id === id)))) return null;
+
+  const lca = chains[0].find((n) => chains.every((c) => c.some((x) => x.id === n.id)));
+  if (!lca) return null;
+  if (uniq.every((id) => id === lca.id)) {
+    const parent = parentOfId.get(lca.id);
+    return parent ? { parent, from: lca.id, to: lca.id } : null;
+  }
+
+  const idx: number[] = [];
+  for (const id of uniq) {
+    let cur = byId.get(id)!;
+    let parent = parentOfId.get(cur.id);
+    while (parent && parent !== lca) {
+      cur = parent;
+      parent = parentOfId.get(cur.id);
+    }
+    if (parent !== lca) return null;
+    const at = lca.children.indexOf(cur);
+    if (at < 0) return null;
+    idx.push(at);
+  }
+  return { parent: lca, from: lca.children[Math.min(...idx)].id, to: lca.children[Math.max(...idx)].id };
+}
+
+/** 给 summarySpan 确定的那一段同级节点建概要，返回概要节点 id */
+export function addSummary(doc: MindDoc, ids: string[], text: string): string | null {
+  const span = summarySpan(doc, ids);
+  if (!span) return null;
+  const node = mindNode(text);
+  (span.parent.summaries ??= []).push({ from: span.from, to: span.to, node });
   return node.id;
 }
 
@@ -449,6 +533,11 @@ export function cloneTree(n: MindNode): MindNode {
     const copy: MindNode = { id: newMindId(), text: m.text, children: [], comments: [] };
     ids.set(m.id, copy.id);
     if (m.style) copy.style = { ...m.style };
+    if (m.w) copy.w = m.w;
+    if (m.h) copy.h = m.h;
+    if (m.image) copy.image = m.image;
+    if (m.iw) copy.iw = m.iw;
+    if (m.ih) copy.ih = m.ih;
     copy.children = m.children.map(walk);
     if (m.summaries) {
       copy.summaries = m.summaries.map((s) => ({ from: "", to: "", node: walk(s.node), src: s }) as MindSummary & { src: MindSummary });
@@ -467,7 +556,43 @@ export function cloneTree(n: MindNode): MindNode {
   return out;
 }
 
-/** 子树写成缩进文字（每层两个空格），用于系统剪贴板 */
+/** 把图片挂到节点上。不改文字，也不写手动宽度 `w`。还不知道像素时先不写 iw/ih */
+export function setMindImage(node: MindNode, image: string, iw?: number, ih?: number) {
+  node.image = image;
+  if (iw && ih && iw > 0 && ih > 0) {
+    node.iw = Math.max(1, Math.round(iw));
+    node.ih = Math.max(1, Math.round(ih));
+  } else {
+    delete node.iw;
+    delete node.ih;
+  }
+}
+
+export function clearMindImage(node: MindNode) {
+  delete node.image;
+  delete node.iw;
+  delete node.ih;
+}
+
+/**
+ * 图片贴到主选中节点上（已有图片则换引用，文字保留）。
+ * 没有选中时在根节点下新建一个只有图片、没有文字的子节点。
+ * 返回贴上的节点 id；选中的节点已经不在时返回 null。
+ */
+export function pasteMindImage(doc: MindDoc, selectedId: string, image: string, iw?: number, ih?: number): string | null {
+  if (!selectedId) {
+    const node = mindNode("");
+    setMindImage(node, image, iw, ih);
+    doc.root.children.push(node);
+    return node.id;
+  }
+  const node = findMind(doc, selectedId);
+  if (!node) return null;
+  setMindImage(node, image, iw, ih);
+  return node.id;
+}
+
+/** 子树写成缩进文字（每层两个空格），用于系统剪贴板。纯文字，不含图片路径 */
 export function treesToText(trees: MindNode[]): string {
   const out: string[] = [];
   const walk = (n: MindNode, depth: number) => {

@@ -73,6 +73,10 @@ describe("灯箱", () => {
     expect(img.style.transform).not.toBe(`translate(0px, 0px) scale(${scale})`);
     box.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 80, clientY: 50 }));
     expect(document.querySelector(".img-lightbox")).not.toBeNull();
+    const del = new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true });
+    window.dispatchEvent(del);
+    expect(del.defaultPrevented).toBe(true);
+    expect(document.querySelector(".img-lightbox")).not.toBeNull();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(document.querySelector(".img-lightbox")).toBeNull();
   });

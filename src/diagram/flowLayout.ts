@@ -1,6 +1,6 @@
 import type { FlowDir, FlowDoc, FlowNode, FlowShape } from "./flowchart";
 import type { EdgeRoute, NodeStyle, Side } from "./spark";
-import { SIZE_SCALE, SPACING_SCALE } from "./colors";
+import { scaledFont, SPACING_SCALE } from "./colors";
 import { textWidth, wrapText } from "./measure";
 
 /**
@@ -81,7 +81,7 @@ export const MIN_H = 24;
 
 /** 节点尺寸；fixed 为手动调整的大小时，文字在框内换行，框比文字矮时随文字变高 */
 export function measureNode(text: string, shape: FlowShape, style?: NodeStyle, isText = false, fixed?: { w: number; h: number }): NodeMeasure {
-  const size = Math.round(FLOW_FONT * SIZE_SCALE[style?.size ?? "m"]);
+  const size = scaledFont(style?.size, FLOW_FONT);
   const weight = style?.bold ? 700 : 400;
   const lineH = Math.round(size * 1.46);
   const p = PAD[isText ? "text" : shape];

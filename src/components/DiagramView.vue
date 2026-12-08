@@ -301,6 +301,7 @@ onBeforeUnmount(() => diagram.detach(handle));
         ref="editor"
         :doc="genParsed.doc"
         readonly
+        :path="tab.path"
         :zoom="zoom"
         :collapsed-paths="[]"
         @zoom="setZoom"
@@ -312,6 +313,7 @@ onBeforeUnmount(() => diagram.detach(handle));
       v-else-if="tab.kind === 'mind'"
       ref="editor"
       :doc="result.doc as MindDoc"
+      :path="tab.path"
       :zoom="zoom"
       :collapsed-paths="collapsed"
       @change="onChange"

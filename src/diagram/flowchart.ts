@@ -359,7 +359,7 @@ export function parseFlow(text: string): ParseResult<FlowDoc> {
             n.y = spark.pos.y;
           }
           if (spark.text) n.isText = true;
-          if (spark.size) {
+          if (spark.size?.w && spark.size.h) {
             n.w = spark.size.w;
             n.h = spark.size.h;
           }

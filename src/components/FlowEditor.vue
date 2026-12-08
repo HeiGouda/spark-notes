@@ -22,6 +22,7 @@ import { useNoticeStore } from "../stores/notice";
 import { flowNodeColors, schemeColors } from "../diagram/colors";
 import { patchStyle, type CanvasStyle, type EdgeRoute, type NodeStyle, type Side } from "../diagram/spark";
 import { findInItems, groupMatches, replaceMatches, type DiagramMatch } from "../diagram/find";
+import { contentToViewport, hitsEditorInput, hostOrigin, liftCaretForIme, refreshImeAnchor } from "../diagram/editInput";
 import { dispatchShortcut, shortcutOf, tipFor } from "../lib/commands";
 import { isDarkTheme } from "../lib/themes";
 import { useContextMenuStore } from "../stores/contextMenu";
@@ -173,6 +174,11 @@ const host = ref<HTMLElement | null>(null);
 const viewW = ref(800);
 const viewH = ref(600);
 let resize: ResizeObserver | null = null;
+/** 画布一滚动就重算输入框的视口坐标。输入框在 body 上，候选窗才跟着节点走 */
+const scrollTick = ref(0);
+function onCanvasScroll() {
+  scrollTick.value++;
+}
 /** 四周各留出一个窗口大小的空白，图比窗口小时也能拖动画布 */
 const padX = computed(() => Math.max(MARGIN, viewW.value / props.zoom));
 const padY = computed(() => Math.max(MARGIN, viewH.value / props.zoom));
@@ -222,6 +228,13 @@ function focusSink() {
   sink.value?.focus({ preventScroll: true });
 }
 
+/** 输入框贴着窗口底边时先把画布往上滚，否则候选窗会画到左上角 */
+function liftIme() {
+  const input = sink.value;
+  const el = host.value;
+  if (input && el) liftCaretForIme(el, input);
+}
+
 function select(s: Sel | null, mode: "only" | "add" | "toggle" = "only", focus = true) {
   if (s?.type === "node" && mode !== "only") {
     const has = selSet.value.has(s.id);
@@ -259,6 +272,7 @@ function startEdit(s: Sel, replace: string | null, isNew = false) {
   editIsNew.value = isNew;
   draft.value = replace ?? current;
   void nextTick(() => {
+    liftIme();
     focusSink();
     if (replace === null || isNew) sink.value?.select();
   });
@@ -654,6 +668,7 @@ const panReady = ref(false);
 
 function onKey(e: KeyboardEvent) {
   if (editing.value) {
+    if (!composing.value && !e.isComposing && (e.key === "Process" || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey))) liftIme();
     if (composing.value || e.isComposing) return;
     // 节点文字 Shift+Enter 换行，交给输入框
     if (e.key === "Enter" && e.shiftKey && editing.value.type === "node") return;
@@ -709,7 +724,10 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
-  if ((printable || e.key === "Process") && selected.value && !props.readonly) startEdit(selected.value, "");
+  if ((printable || e.key === "Process") && selected.value && !props.readonly) {
+    liftIme();
+    startEdit(selected.value, "");
+  }
   else e.preventDefault();
 }
 
@@ -725,16 +743,37 @@ function resetSpace() {
 function onCompositionStart() {
   composing.value = true;
   if (!editing.value && selected.value && !props.readonly) startEdit(selected.value, "");
+  const el = sink.value;
+  if (!el || !editing.value) return;
+  el.classList.add("is-editing");
+  liftIme();
+  void el.offsetHeight;
+  refreshImeAnchor();
 }
 
+/** 鼠标正按在输入框上时，忽略这次失焦（点文字会先 blur 再把光标放回去） */
+let sinkPointer = false;
+function onSinkPointerUp() {
+  sinkPointer = false;
+  window.removeEventListener("mouseup", onSinkPointerUp, true);
+}
+function onSinkPointerDown(e: MouseEvent) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  sinkPointer = true;
+  window.addEventListener("mouseup", onSinkPointerUp, true);
+}
 function onBlur() {
   resetSpace();
+  if (sinkPointer) return;
   if (editing.value && !press) finishEdit(true);
 }
 
 const sinkStyle = computed(() => {
+  void scrollTick.value;
   const z = props.zoom;
   const s = editing.value ?? selected.value;
+  const el = host.value;
   let rect = { x: 0, y: 0, w: 120, h: 30 };
   let size = 13;
   let weight = 400;
@@ -750,11 +789,16 @@ const sinkStyle = computed(() => {
     const p = r?.label ?? (r ? { x: r.points[Math.floor(r.points.length / 2)].x - 60, y: r.points[Math.floor(r.points.length / 2)].y - 12 } : null);
     if (p) rect = { x: p.x - 20, y: p.y - 4, w: 160, h: 28 };
   }
+  if (!el) return { position: "fixed" as const, left: "0px", top: "0px" };
+  const p = contentToViewport((originX.value + rect.x) * z, (originY.value + rect.y) * z, hostOrigin(el));
+  const width = rect.w * z;
+  const height = rect.h * z;
   return {
-    left: `${(originX.value + rect.x) * z}px`,
-    top: `${(originY.value + rect.y) * z}px`,
-    width: `${rect.w * z}px`,
-    minHeight: `${rect.h * z}px`,
+    position: "fixed" as const,
+    left: `${p.left}px`,
+    top: `${p.top}px`,
+    width: `${width}px`,
+    minHeight: `${height}px`,
     padding: `${5 * z}px ${8 * z}px`,
     fontSize: `${size * z}px`,
     lineHeight: `${Math.round(size * 1.46) * z}px`,
@@ -854,8 +898,18 @@ function resetBends(key: string) {
 
 function onMouseDown(e: MouseEvent) {
   if (e.button !== 0 && e.button !== 1) return;
+  if (e.button === 0 && hitsEditorInput(e.target, sink.value)) return;
   const el = e.target as Element;
-  if (editing.value) finishEdit(true);
+  if (editing.value) {
+    const nodeId = el.closest?.("[data-id]")?.getAttribute("data-id") ?? null;
+    const same = e.button === 0 && editing.value.type === "node" && nodeId === editing.value.id;
+    if (!same) finishEdit(true);
+    else {
+      e.preventDefault();
+      sink.value?.focus({ preventScroll: true });
+      return;
+    }
+  }
   if (picker.value) {
     picker.value = null;
     pointer.value = null;
@@ -1153,6 +1207,7 @@ function onHover(e: MouseEvent) {
 }
 
 function onDblClick(e: MouseEvent) {
+  if (hitsEditorInput(e.target, sink.value)) return;
   const el = e.target as Element;
   const node = el.closest<SVGElement>("[data-id]");
   const edge = el.closest<SVGElement>("[data-edge]");
@@ -1353,6 +1408,7 @@ onMounted(() => {
   });
   if (host.value) {
     resize.observe(host.value);
+    host.value.addEventListener("scroll", onCanvasScroll, { passive: true });
     viewW.value = host.value.clientWidth;
     viewH.value = host.value.clientHeight;
   }
@@ -1365,6 +1421,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resize?.disconnect();
+  host.value?.removeEventListener("scroll", onCanvasScroll);
+  window.removeEventListener("mouseup", onSinkPointerUp, true);
   document.removeEventListener("mousedown", onMenuOutside, true);
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
@@ -1742,25 +1800,29 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
             </button>
           </div>
         </div>
-        <textarea
-          ref="sink"
-          v-model="draft"
-          class="diagram-input"
-          :class="{ 'is-editing': editing }"
-          :style="sinkStyle"
-          :rows="editing ? Math.max(1, draft.split('\n').length) : 1"
-          spellcheck="false"
-          :readonly="readonly"
-          aria-label="节点或连线文字"
-          @keydown="onKey"
-          @keyup="onKeyUp"
-          @copy="onCopy"
-          @cut="onCut"
-          @paste="onPaste"
-          @compositionstart="onCompositionStart"
-          @compositionend="composing = false"
-          @blur="onBlur"
-        />
+        <Teleport to="body">
+          <textarea
+            ref="sink"
+            v-model="draft"
+            class="diagram-input"
+            :class="{ 'is-editing': editing }"
+            :style="sinkStyle"
+            :rows="editing ? Math.max(1, draft.split('\n').length) : 1"
+            spellcheck="false"
+            :readonly="readonly"
+            aria-label="节点或连线文字"
+            @mousedown="onSinkPointerDown"
+            @dblclick.stop
+            @keydown="onKey"
+            @keyup="onKeyUp"
+            @copy="onCopy"
+            @cut="onCut"
+            @paste="onPaste"
+            @compositionstart="onCompositionStart"
+            @compositionend="composing = false"
+            @blur="onBlur"
+          />
+        </Teleport>
       </div>
       <DiagramZoom v-if="!bare" :zoom="zoom" @zoom="zoomTo" @step="stepZoom" @fit="zoomFit" />
     </div>

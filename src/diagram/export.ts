@@ -4,7 +4,7 @@ const STYLE_PROPS = [
   "fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin",
   "opacity", "font-family", "font-size", "font-weight", "text-anchor",
 ];
-const EDIT_ONLY = ".mind-focus, .mind-drop-line, .mind-hit, .mind-box.is-plain, .diagram-marquee, .mind-preview, .flow-handle, .flow-ghost, .flow-edge-hit, .flow-hit, .flow-guide, .flow-text-box, .flow-arrow-btn, .flow-corner, .flow-port, .flow-seg";
+const EDIT_ONLY = ".mind-focus, .mind-drop-line, .mind-hit, .mind-box.is-plain, .diagram-marquee, .mind-preview, .mind-handles, .mind-handle, .flow-handle, .flow-ghost, .flow-edge-hit, .flow-hit, .flow-guide, .flow-text-box, .flow-arrow-btn, .flow-corner, .flow-port, .flow-seg";
 const PAD = 24;
 
 export interface ExportedSvg {
@@ -45,6 +45,7 @@ export function buildSvg(svg: SVGSVGElement): ExportedSvg {
   to.forEach((el, i) => {
     if ((from[i] as Element).matches?.(EDIT_ONLY)) el.remove();
   });
+  embedMindPhotos(svg, clone);
 
   const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() || "#fff";
   const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
@@ -61,6 +62,54 @@ export function buildSvg(svg: SVGSVGElement): ExportedSvg {
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   const text = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}\n`;
   return { text, width, height };
+}
+
+/** 把节点里的图片嵌进导出的 SVG（按节点上的显示尺寸），这样文件单独打开也能看到。找不到的画成“找不到图片” */
+function embedMindPhotos(svg: SVGSVGElement, clone: SVGSVGElement) {
+  const sources = [...svg.querySelectorAll("foreignObject.mind-photo")];
+  const slots = [...clone.querySelectorAll("foreignObject")];
+  slots.forEach((fo, i) => {
+    const img = sources[i]?.querySelector("img") as HTMLImageElement | null;
+    const w = Number(fo.getAttribute("width")) || 1;
+    const h = Number(fo.getAttribute("height")) || 1;
+    const x = Number(fo.getAttribute("x")) || 0;
+    const y = Number(fo.getAttribute("y")) || 0;
+    const ns = "http://www.w3.org/2000/svg";
+    if (img && img.naturalWidth > 0) {
+      try {
+        const href = rasterMindImage(img, w, h);
+        const image = document.createElementNS(ns, "image");
+        image.setAttribute("x", String(x));
+        image.setAttribute("y", String(y));
+        image.setAttribute("width", String(Math.round(w)));
+        image.setAttribute("height", String(Math.round(h)));
+        image.setAttribute("href", href);
+        image.setAttributeNS("http://www.w3.org/1999/xlink", "href", href);
+        fo.replaceWith(image);
+        return;
+      } catch {
+        // 画布被污染或图片还没画出来时，改画占位文字
+      }
+    }
+    const text = document.createElementNS(ns, "text");
+    text.setAttribute("x", String(x + w / 2));
+    text.setAttribute("y", String(y + h / 2));
+    text.setAttribute("text-anchor", "middle");
+    text.textContent = "找不到图片";
+    fo.replaceWith(text);
+  });
+}
+
+function rasterMindImage(img: HTMLImageElement, w: number, h: number): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w));
+  canvas.height = Math.max(1, Math.round(h));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas");
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const url = canvas.toDataURL("image/png");
+  if (!url.startsWith("data:image/")) throw new Error("empty");
+  return url;
 }
 
 /** 按 2 倍分辨率画成 PNG，保证在高分屏和打印时清晰 */

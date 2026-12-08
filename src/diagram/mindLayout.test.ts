@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addSummary, parseMind, type MindDoc } from "./mindmap";
-import { layoutMind, linkPath, type MindBox, type MindLayout } from "./mindLayout";
+import { foldButtonGeom, layoutMind, linkPath, type MindBox, type MindLayout } from "./mindLayout";
+import { textWidth } from "./measure";
 import type { MindStructure } from "./spark";
 
 function ok(text: string): MindDoc {
@@ -125,6 +126,28 @@ describe("layoutMind", () => {
     expect(l.brackets.map((x) => x.id)).toEqual([s]);
     expect(t["细节0"].x).toBeGreaterThan(t["小结"].x + t["小结"].w);
     void a;
+    // 标准间距：开口离内容 20，括号肩到尖 12，尖端到概要节点 24
+    const far = Math.max(t.B.x + t.B.w, t.B1.x + t.B1.w, t.C.x + t.C.w);
+    expect(t["小结"].x - far).toBeCloseTo(56, 0);
+    expect(Number(l.brackets[0].d.slice(1).split(" ")[0]) - far).toBeCloseTo(20, 0);
+  });
+
+  it("概要空隙跟着主题间距缩放，向左时同样留在外侧", () => {
+    const doc = ok(SRC);
+    const [, b, c] = doc.root.children;
+    addSummary(doc, [b.id, c.id], "小结");
+    const gap = (structure: MindStructure, spacing: "compact" | "standard" | "loose") => {
+      const t = byText(doc, layoutMind(doc.root, new Set(), { structure, spacing }));
+      if (structure === "left") {
+        const near = Math.min(t.B.x, t.B1.x, t.C.x);
+        return near - (t["小结"].x + t["小结"].w);
+      }
+      const far = Math.max(t.B.x + t.B.w, t.B1.x + t.B1.w, t.C.x + t.C.w);
+      return t["小结"].x - far;
+    };
+    expect(gap("right", "compact")).toBeCloseTo(34, 0);
+    expect(gap("right", "loose")).toBeCloseTo(84, 0);
+    expect(gap("left", "standard")).toBeCloseTo(56, 0);
   });
 
   it("六种线条：同一父节点的子节点折点在同一列", () => {
@@ -157,8 +180,102 @@ describe("layoutMind", () => {
     const end = link.d.split(" ").slice(-2).map(Number);
     expect(end).toEqual([t.B1.x, t.B1.y + t.B1.h / 2]);
     const fish = byText(doc, layoutMind(doc.root, new Set(), { look: "text", structure: "fishbone" }));
-    expect(fish.A1.underline).toBe(true);
+    expect(fish.A1.underline).toBe(false);
     expect(fish.A.underline).toBe(false);
+  });
+
+  function pathNums(d: string): number[] {
+    return [...d.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  }
+
+  it("向右、向左：连线接在两侧边的垂直中点，高节点也不贴底", () => {
+    const doc = ok(`mindmap
+  产品思维导图
+    破壁思维
+      用户采纳机制
+        用户切换意愿 = （新产品体验价值 - 存量老办法价值）- 综合切换成本
+`);
+    const formula = doc.root.children[0].children[0].children[0];
+    formula.w = 160;
+    const right = layoutMind(doc.root, new Set(), { structure: "right" });
+    const box = right.boxes.get(formula.id)!;
+    const parent = right.boxes.get(box.parent!)!;
+    expect(box.underline).toBe(false);
+    expect(box.lines.length).toBeGreaterThan(1);
+    expect(box.h).toBeGreaterThanOrEqual(box.lines.length * box.lineH + box.padY * 2 - 0.01);
+    const link = right.links.find((x) => x.to === formula.id)!;
+    const n = pathNums(link.d);
+    const clear = foldButtonGeom(0).clear;
+    expect(n[0]).toBeCloseTo(parent.x + parent.w + clear);
+    expect(n[1]).toBeCloseTo(parent.y + parent.h / 2);
+    expect(n[3]).toBeCloseTo(n[1]);
+    expect(n[5]).toBeCloseTo(n[7]);
+    expect(n[6]).toBeCloseTo(box.x);
+    expect(n[7]).toBeCloseTo(box.y + box.h / 2);
+    expect(Math.abs(n[7] - (box.y + box.h))).toBeGreaterThan(box.h * 0.2);
+
+    const left = layoutMind(doc.root, new Set(), { structure: "left" });
+    const lb = left.boxes.get(formula.id)!;
+    const lp = left.boxes.get(lb.parent!)!;
+    const ln = pathNums(left.links.find((x) => x.to === formula.id)!.d);
+    expect(ln[0]).toBeCloseTo(lp.x - clear);
+    expect(ln[1]).toBeCloseTo(lp.y + lp.h / 2);
+    expect(ln[6]).toBeCloseTo(lb.x + lb.w);
+    expect(ln[7]).toBeCloseTo(lb.y + lb.h / 2);
+  });
+
+  it("向下：连线接在父节点底边中点和子节点顶边中点", () => {
+    const doc = ok(SRC);
+    const bNode = doc.root.children[1];
+    bNode.text = "很长的说明".repeat(12);
+    bNode.w = 90;
+    const l = layoutMind(doc.root, new Set(), { structure: "down" });
+    const t = byText(doc, l);
+    const b = l.boxes.get(bNode.id)!;
+    const link = l.links.find((x) => x.to === b.id)!;
+    const n = pathNums(link.d);
+    expect(n[0]).toBeCloseTo(t["根"].x + t["根"].w / 2);
+    expect(n[1]).toBeCloseTo(t["根"].y + t["根"].h + foldButtonGeom(0).clear);
+    expect(n[n.length - 2]).toBeCloseTo(b.x + b.w / 2);
+    expect(n[n.length - 1]).toBeCloseTo(b.y);
+    expect(b.h).toBeGreaterThan(t.A.h);
+    expect(n[n.length - 1]).toBeLessThan(b.y + b.h / 2);
+  });
+
+  it("手动宽度让文字换行，高度跟着长高，连线用新的宽高", () => {
+    const doc = ok(`mindmap
+  根
+    用户切换意愿 = （新产品体验价值 - 存量老办法价值）- 综合切换成本
+      补充
+`);
+    const node = doc.root.children[0];
+    node.w = 720;
+    const wide = layoutMind(doc.root, new Set()).boxes.get(node.id)!;
+    node.w = 96;
+    const narrow = layoutMind(doc.root, new Set());
+    const b = narrow.boxes.get(node.id)!;
+    const child = narrow.boxes.get(node.children[0].id)!;
+    expect(b.w).toBeLessThan(wide.w);
+    expect(b.lines.length).toBeGreaterThan(wide.lines.length);
+    expect(b.h).toBeGreaterThan(wide.h);
+    expect(b.h).toBeGreaterThanOrEqual(b.lines.length * b.lineH + b.padY * 2 - 0.01);
+    for (const line of b.lines) expect(textWidth(line, b.size, b.weight)).toBeLessThanOrEqual(b.w - b.padX * 2 + 1);
+    expect(overlaps(narrow)).toEqual([]);
+    const link = narrow.links.find((x) => x.to === child.id)!;
+    const n = pathNums(link.d);
+    expect(n[0]).toBeCloseTo(b.x + b.w + foldButtonGeom(0).clear);
+    expect(n[1]).toBeCloseTo(b.y + b.h / 2);
+    expect(n[6]).toBeCloseTo(child.x);
+    expect(n[7]).toBeCloseTo(child.y + child.h / 2);
+    node.h = 12;
+    const floored = layoutMind(doc.root, new Set()).boxes.get(node.id)!;
+    expect(floored.h).toBeGreaterThanOrEqual(floored.lines.length * floored.lineH + floored.padY * 2 - 0.01);
+    node.h = 360;
+    const tall = layoutMind(doc.root, new Set()).boxes.get(node.id)!;
+    expect(tall.h).toBeGreaterThanOrEqual(360);
+    node.w = 1;
+    const tiny = layoutMind(doc.root, new Set()).boxes.get(node.id)!;
+    expect(tiny.w).toBeGreaterThanOrEqual(48);
   });
 
   it("主题间距：紧凑比宽松占地小；字号越大节点越大；折叠后显示隐藏数量", () => {
@@ -171,9 +288,83 @@ describe("layoutMind", () => {
     const big = layoutMind(doc.root, new Set(), { styles: new Map([[a.id, { size: "xl" as const, bold: true }]]) });
     const normal = layoutMind(doc.root, new Set());
     expect(big.boxes.get(a.id)!.h).toBeGreaterThan(normal.boxes.get(a.id)!.h);
+    expect(big.boxes.get(a.id)!.size).toBe(Math.round(14 * 1.45));
+    const px = layoutMind(doc.root, new Set(), { styles: new Map([[a.id, { size: 24 }]]) });
+    expect(px.boxes.get(a.id)!.size).toBe(24);
+    expect(px.boxes.get(a.id)!.h).toBeGreaterThan(normal.boxes.get(a.id)!.h);
+    expect(px.boxes.get(doc.root.id)!.size).toBe(16);
     expect(big.boxes.get(a.id)!.weight).toBe(700);
     const folded = layoutMind(doc.root, new Set([doc.root.children[3].id]));
     expect(folded.boxes.get(doc.root.children[3].id)!.hidden).toBe(3);
+    expect(folded.boxes.get(doc.root.children[3].id)!.foldable).toBe(true);
+    expect(folded.boxes.get(doc.root.children[2].id)!.foldable).toBe(false);
     expect(folded.boxes.size).toBe(8);
+  });
+
+  it("图片：小图不放大，长边不超过 200，文字更宽时图片居中，手动宽度可以超过 200", () => {
+    const doc = ok("mindmap\n  根\n    短\n    一二三四五六七八九十甲乙丙丁戊己庚辛壬癸一二三四五六七八九十甲乙丙丁戊己庚辛\n");
+    const root = doc.root;
+    root.text = "";
+    root.image = "读书笔记.mind.assets/a.png";
+    root.iw = 400;
+    root.ih = 200;
+    const empty = layoutMind(doc.root, new Set()).boxes.get(root.id)!;
+    expect(empty.photo).toMatchObject({ x: 18, y: 11, w: 200, h: 100 });
+    expect(empty.w).toBe(236);
+    expect(empty.h).toBe(122);
+    expect(empty.lines).toEqual([]);
+    expect(empty.boxed).toBe(true);
+    expect(empty.underline).toBe(false);
+    expect(root.w).toBeUndefined();
+
+    const small = doc.root.children[0];
+    small.image = "读书笔记.mind.assets/b.png";
+    small.iw = 40;
+    small.ih = 20;
+    const sb = layoutMind(doc.root, new Set()).boxes.get(small.id)!;
+    expect(sb.photo!.w).toBe(40);
+    expect(sb.photo!.h).toBe(20);
+
+    const wide = doc.root.children[1];
+    wide.image = "读书笔记.mind.assets/c.png";
+    wide.iw = 40;
+    wide.ih = 20;
+    const wb = layoutMind(doc.root, new Set()).boxes.get(wide.id)!;
+    expect(wb.photo!.w).toBe(40);
+    expect(wb.w).toBeGreaterThan(40 + wb.padX * 2);
+    expect(wb.photo!.x).toBeGreaterThan(wb.padX);
+    expect(wb.h).toBeGreaterThanOrEqual(wb.contentH);
+    expect(wb.contentH).toBeGreaterThan(wb.photo!.h + wb.padY * 2);
+
+    root.text = "根";
+    root.w = 480;
+    root.iw = 100;
+    root.ih = 50;
+    const scaled = layoutMind(doc.root, new Set()).boxes.get(root.id)!;
+    expect(scaled.photo!.w).toBe(480 - 18 * 2);
+    expect(scaled.photo!.h).toBe(222);
+    expect(scaled.photo!.w).toBeGreaterThan(200);
+    expect(scaled.w).toBeGreaterThanOrEqual(480);
+    expect(scaled.h).toBeGreaterThanOrEqual(scaled.contentH);
+    root.h = 20;
+    const floored = layoutMind(doc.root, new Set()).boxes.get(root.id)!;
+    expect(floored.h).toBe(floored.contentH);
+    expect(floored.h).toBeGreaterThan(20);
+    root.h = 900;
+    const tall = layoutMind(doc.root, new Set()).boxes.get(root.id)!;
+    expect(tall.h).toBeGreaterThanOrEqual(900);
+    expect(tall.photo!.h).toBe(222);
+
+    const plainDoc = ok("mindmap\n  根\n    A\n      B\n");
+    const leaf = plainDoc.root.children[0].children[0];
+    const bare = layoutMind(plainDoc.root, new Set(), { look: "text" }).boxes.get(leaf.id)!;
+    expect(bare.boxed).toBe(false);
+    expect(bare.underline).toBe(false);
+    leaf.image = "读书.mind.assets/a.png";
+    leaf.iw = 80;
+    leaf.ih = 40;
+    const withPhoto = layoutMind(plainDoc.root, new Set(), { look: "text" }).boxes.get(leaf.id)!;
+    expect(withPhoto.boxed).toBe(true);
+    expect(withPhoto.underline).toBe(false);
   });
 });

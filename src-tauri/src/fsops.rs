@@ -1,5 +1,7 @@
 //! 笔记库内的文件操作：新建、重命名、移动、移入回收站、附件、笔记库配置。
-//! 笔记的附件目录 `笔记名.assets/` 始终跟随笔记一起重命名、移动和删除；思维导图和流程图没有附件目录。
+//! 笔记的附件目录 `笔记名.assets/` 随笔记一起重命名、移动和删除。
+//! 思维导图的附件目录是 `名称.mind.assets/`（不是 `名称.mind.mmd.assets`，也不是 `名称.assets`），同样跟着走。
+//! 流程图没有附件目录。
 
 use crate::book;
 use crate::doctype::{self, DocKind};
@@ -58,16 +60,25 @@ pub(crate) fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .expect("unbounded range")
 }
 
-fn note_stem(note: &Path) -> String {
-    let name = note.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    match name.len() {
-        n if n > 3 && name.to_lowercase().ends_with(".md") => name[..n - 3].to_string(),
-        _ => name,
+/// 附件目录的主名。
+/// 笔记 `周报.md` → `周报`（目录 `周报.assets`）。
+/// 思维导图 `读书笔记.mind.mmd` → `读书笔记.mind`（目录 `读书笔记.mind.assets`）。
+/// 不能收成 `读书笔记.assets`，那会和同名笔记的附件撞在一起；
+/// 只剥 `.md` 的话又会得到 `读书笔记.mind.mmd.assets`。
+pub(crate) fn asset_stem(path: &Path) -> String {
+    let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".mind.mmd") && name.len() > ".mind.mmd".len() {
+        return name[..name.len() - ".mmd".len()].to_string();
     }
+    if lower.ends_with(".md") && name.len() > 3 {
+        return name[..name.len() - 3].to_string();
+    }
+    name
 }
 
 pub fn assets_dir(note: &Path) -> PathBuf {
-    note.with_file_name(format!("{}.assets", note_stem(note)))
+    note.with_file_name(format!("{}.assets", asset_stem(note)))
 }
 
 fn same_path_ignoring_case(a: &Path, b: &Path) -> bool {
@@ -123,13 +134,25 @@ fn replace_bounded(text: &str, from: &str, to: &str) -> String {
     let mut prev: Option<char> = None;
     while let Some(i) = rest.find(from) {
         let before = rest[..i].chars().last().or(if i == 0 { prev } else { None });
-        let boundary = matches!(before, None | Some('(' | '<' | '/' | '"' | '\'' | ' ' | '\t' | '\n' | '\r' | '['));
+        // `=` 是思维导图 `image=` 的分界；笔记链接前面是 `(` 或 `<`
+        let boundary = matches!(before, None | Some('(' | '<' | '/' | '"' | '\'' | ' ' | '\t' | '\n' | '\r' | '[' | '='));
         out.push_str(&rest[..i]);
         out.push_str(if boundary { to } else { from });
         prev = from.chars().last();
         rest = &rest[i + from.len()..];
     }
     out.push_str(rest);
+    out
+}
+
+/// 思维导图 `image=` 的路径里不留空格：新目录名里的空格写成 `%20`，和前端 encodeSparkPath 一致
+pub(crate) fn rewrite_mind_asset_refs(content: &str, old_stem: &str, new_stem: &str) -> String {
+    let enc = |s: &str| s.replace('%', "%25").replace(' ', "%20");
+    let new_prefix = format!("{}.assets/", enc(new_stem));
+    let mut out = replace_bounded(content, &format!("{}.assets/", enc(old_stem)), &new_prefix);
+    if enc(old_stem) != old_stem {
+        out = replace_bounded(&out, &format!("{old_stem}.assets/"), &new_prefix);
+    }
     out
 }
 
@@ -143,15 +166,15 @@ pub fn rewrite_asset_refs(content: &str, old_stem: &str, new_stem: &str) -> Stri
     out
 }
 
-fn is_note(path: &Path) -> bool {
-    doctype::kind_of(&path.to_string_lossy()) == Some(DocKind::Note)
+fn carries_assets(path: &Path) -> bool {
+    matches!(doctype::kind_of(&path.to_string_lossy()), Some(DocKind::Note | DocKind::Mind))
 }
 
-/// 移动或重命名文件；笔记带上它的附件目录，附件目录移动失败时把笔记移回原处
+/// 移动或重命名文件；笔记和思维导图带上附件目录，移动失败时把文件移回原处。流程图不带。
 fn move_note(src: &Path, dst: &Path) -> Result<(), String> {
     let src_assets = assets_dir(src);
     let dst_assets = assets_dir(dst);
-    let has_assets = is_note(src) && src_assets.is_dir();
+    let has_assets = carries_assets(src) && src_assets.is_dir();
     if has_assets && dst_assets.exists() && !same_path_ignoring_case(&src_assets, &dst_assets) {
         return Err(format!("目标位置已存在附件目录：{}", dst_assets.display()));
     }
@@ -206,12 +229,18 @@ pub fn rename_entry(root: &Path, rel: &str, new_name: &str) -> Result<String, St
     if dst.exists() && !same_path_ignoring_case(&src, &dst) {
         return Err(format!("已存在同名{}：{name}", kind.label()));
     }
-    let old_stem = note_stem(&src);
-    let had_assets = kind == DocKind::Note && assets_dir(&src).is_dir();
+    let old_stem = asset_stem(&src);
+    let had_assets = carries_assets(&src) && assets_dir(&src).is_dir();
     move_note(&src, &dst)?;
     if had_assets {
-        let content = fs::read_to_string(&dst).map_err(|e| io_err("读取笔记失败", &dst, e))?;
-        let updated = rewrite_asset_refs(&content, &old_stem, &name);
+        let content = fs::read_to_string(&dst).map_err(|e| io_err("读取文件失败", &dst, e))?;
+        let new_stem = asset_stem(&dst);
+        // 思维导图的 image= 按空白拆开，新名字里的空格必须写成 %20，否则路径会被拆成两段
+        let updated = if kind == DocKind::Mind {
+            rewrite_mind_asset_refs(&content, &old_stem, &new_stem)
+        } else {
+            rewrite_asset_refs(&content, &old_stem, &new_stem)
+        };
         if updated != content {
             atomic_write(&dst, &updated).map_err(|e| format!("笔记已重命名，但更新附件引用失败：{e}"))?;
         }
@@ -410,7 +439,24 @@ pub fn save_attachment(root: &Path, note_rel: &str, file_name: &str, bytes: &[u8
         io_err("保存附件失败", &path, e)
     })?;
     let file = path.file_name().ok_or("无效路径")?.to_string_lossy();
-    Ok(format!("{}.assets/{file}", note_stem(&note)))
+    Ok(format!("{}.assets/{file}", asset_stem(&note)))
+}
+
+/// 把一张图里的附件复制到另一张图的附件目录，返回新的相对引用。源文件读不到时返回错误，不改目标。
+pub fn copy_attachment(root: &Path, src_note: &str, link: &str, dst_note: &str) -> Result<String, String> {
+    let src = resolve(root, src_note)?;
+    let dir = src.parent().ok_or("无效路径")?;
+    let rel = link.replace('\\', "/");
+    if rel.is_empty() || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        return Err("非法附件路径".into());
+    }
+    let file = dir.join(&rel);
+    if !file.starts_with(dir) {
+        return Err("非法附件路径".into());
+    }
+    let bytes = fs::read(&file).map_err(|e| io_err("读取附件失败", &file, e))?;
+    let name = file.file_name().ok_or("无效路径")?.to_string_lossy().into_owned();
+    save_attachment(root, dst_note, &name, &bytes)
 }
 
 pub fn import_attachment(root: &Path, note_rel: &str, source: &str) -> Result<String, String> {
@@ -580,6 +626,67 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("d/n.md")).unwrap(), "n");
         assert!(root.join("d/n.assets/x.png").exists());
         assert!(trash_list(root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn mind_assets_follow_rename_move_trash_and_stay_beside_the_note() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        touch(&root.join("d/读书笔记.md"), "note");
+        touch(&root.join("d/读书笔记.assets/n.png"), "n");
+        touch(
+            &root.join("d/读书笔记.mind.mmd"),
+            "mindmap\n  %% spark: image=读书笔记.mind.assets/a%20b.png\n  根\n",
+        );
+        touch(&root.join("d/读书笔记.mind.assets/a b.png"), "img");
+        assert_eq!(
+            save_attachment(root, "d/读书笔记.mind.mmd", "image.png", b"1").unwrap(),
+            "读书笔记.mind.assets/image.png"
+        );
+        assert!(root.join("d/读书笔记.assets/n.png").exists());
+        let rel = rename_entry(root, "d/读书笔记.mind.mmd", "新 笔记").unwrap();
+        assert_eq!(rel, "d/新 笔记.mind.mmd");
+        assert!(root.join("d/新 笔记.mind.assets/a b.png").exists());
+        assert!(root.join("d/读书笔记.assets/n.png").exists());
+        assert!(!root.join("d/读书笔记.mind.assets").exists());
+        let content = fs::read_to_string(root.join("d/新 笔记.mind.mmd")).unwrap();
+        assert!(content.contains("image=新%20笔记.mind.assets/a%20b.png"), "{content}");
+        assert!(!content.contains("image=新 笔记"));
+        fs::create_dir_all(root.join("e")).unwrap();
+        assert_eq!(move_entry(root, "d/新 笔记.mind.mmd", "e").unwrap(), "e/新 笔记.mind.mmd");
+        assert!(root.join("e/新 笔记.mind.assets/a b.png").exists());
+        assert!(!root.join("d/新 笔记.mind.assets").exists());
+        trash_entry(root, "e/新 笔记.mind.mmd").unwrap();
+        assert!(!root.join("e/新 笔记.mind.mmd").exists());
+        assert!(!root.join("e/新 笔记.mind.assets").exists());
+        let bucket = fs::read_dir(root.join(".ttnote/trash")).unwrap().next().unwrap().unwrap().path();
+        assert!(bucket.join("e/新 笔记.mind.assets/a b.png").exists());
+        // 流程图不带走附件目录
+        touch(&root.join("d/流程.flow.mmd"), "flowchart TD\n");
+        fs::create_dir_all(root.join("d/流程.flow.assets")).unwrap();
+        assert_eq!(rename_entry(root, "d/流程.flow.mmd", "别的").unwrap(), "d/别的.flow.mmd");
+        assert!(root.join("d/流程.flow.assets").exists());
+    }
+
+    #[test]
+    fn copy_attachment_into_another_mind_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        touch(&root.join("a/读书.mind.mmd"), "mindmap\n");
+        touch(&root.join("a/读书.mind.assets/a.png"), "img");
+        touch(&root.join("b/笔记.mind.mmd"), "mindmap\n");
+        assert_eq!(
+            copy_attachment(root, "a/读书.mind.mmd", "读书.mind.assets/a.png", "b/笔记.mind.mmd").unwrap(),
+            "笔记.mind.assets/a.png"
+        );
+        assert_eq!(fs::read(root.join("b/笔记.mind.assets/a.png")).unwrap(), b"img");
+        assert_eq!(
+            copy_attachment(root, "a/读书.mind.mmd", "读书.mind.assets/a.png", "b/笔记.mind.mmd").unwrap(),
+            "笔记.mind.assets/a 1.png"
+        );
+        assert!(copy_attachment(root, "a/读书.mind.mmd", "../读书.mind.assets/a.png", "b/笔记.mind.mmd").is_err());
+        assert!(copy_attachment(root, "a/读书.mind.mmd", "读书.mind.assets/missing.png", "b/笔记.mind.mmd").is_err());
+        assert!(root.join("a/读书.mind.assets/a.png").exists());
     }
 
     #[test]

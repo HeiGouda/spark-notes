@@ -167,6 +167,9 @@ export const api = {
     }),
   importAttachment: (root: string, note: string, source: string) =>
     invoke<string>("attachment_import", { root, note, source }),
+  /** 把一张思维导图里的图片复制到另一张图的 `名称.mind.assets/`，返回新的相对路径 */
+  copyAttachment: (root: string, srcNote: string, link: string, dstNote: string) =>
+    invoke<string>("attachment_copy", { root, srcNote, link, dstNote }),
   readTextFile: (path: string) => invoke<string>("text_file_read", { path }),
   writeTextFile: (path: string, content: string) => invoke<void>("text_file_write", { path, content }),
   writeBinaryFile: (path: string, bytes: Uint8Array) =>

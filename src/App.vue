@@ -15,6 +15,7 @@ import StatusBar from "./components/StatusBar.vue";
 import SheetBar from "./components/SheetBar.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import { dispatchShortcut, runCommand } from "./lib/commands";
+import { imageLightboxOpen } from "./editor/imageLightbox";
 import { isMac } from "./lib/platform";
 import { useSettingsStore } from "./stores/settings";
 import { useTabsStore } from "./stores/tabs";
@@ -100,6 +101,8 @@ const shownNotes = computed(() => {
 
 /** 捕获阶段处理应用级快捷键，先于编辑器自身的按键映射 */
 function onKeyDown(e: KeyboardEvent) {
+  // 灯箱开着时按键只留给灯箱（它自己在捕获阶段关掉 Esc）
+  if (imageLightboxOpen()) return;
   // 快捷键弹窗正在录入组合键时，按键交给弹窗
   if (ui.recording) return;
   const inBook = e.target instanceof Element && !!e.target.closest(".book-page, .book-find");

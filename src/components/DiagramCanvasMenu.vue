@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
-import { SCHEMES, swatches } from "../diagram/colors";
+import { MIND_LINK_BLACK, PALETTE, resolveColor, SCHEMES, swatches } from "../diagram/colors";
 import type { CanvasStyle, EdgeRoute, MindLine, MindStructure, Spacing } from "../diagram/spark";
 import type { FlowEdgeStyle } from "../diagram/flowchart";
 
@@ -64,6 +64,18 @@ const look = computed(() => props.canvas.look ?? "box");
 const mindLine = computed(() => props.canvas.line ?? "curve");
 const scheme = computed(() => props.canvas.scheme ?? "theme");
 const spacing = computed(() => props.canvas.spacing ?? "standard");
+const lineColor = computed(() => resolveColor(props.canvas.linecolor, props.dark) ?? MIND_LINK_BLACK);
+const linePicker = ref<HTMLInputElement | null>(null);
+
+function openLinePicker() {
+  const el = linePicker.value;
+  if (!el || props.readonly) return;
+  el.value = lineColor.value;
+  el.click();
+}
+function onLinePick(e: Event) {
+  set({ linecolor: (e.target as HTMLInputElement).value.toLowerCase() });
+}
 
 function set(patch: Partial<CanvasStyle>) {
   if (props.readonly) return;
@@ -104,6 +116,32 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true)
             <span>{{ l.label }}</span>
           </button>
         </div>
+        <div class="dp-label">连线颜色</div>
+        <div class="dp-pal">
+          <button type="button" class="dp-c none" :class="{ on: !canvas.linecolor }" title="默认黑色" :disabled="readonly" @mousedown.prevent @click="set({ linecolor: undefined })" />
+          <button
+            v-for="p in PALETTE"
+            :key="p.name"
+            type="button"
+            class="dp-c"
+            :class="{ on: canvas.linecolor === p.name }"
+            :style="{ background: dark ? p.dark : p.light }"
+            :title="p.label"
+            :disabled="readonly"
+            @mousedown.prevent
+            @click="set({ linecolor: p.name })"
+          />
+          <button
+            type="button"
+            class="dp-c more"
+            :class="{ on: canvas.linecolor?.startsWith('#') }"
+            :style="canvas.linecolor?.startsWith('#') ? { background: canvas.linecolor } : undefined"
+            title="更多颜色"
+            :disabled="readonly"
+            @mousedown.prevent
+            @click="openLinePicker"
+          />
+        </div>
       </template>
 
       <div class="dp-label">配色方案</div>
@@ -133,5 +171,6 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true)
         </div>
       </template>
     </div>
+    <input ref="linePicker" class="dp-picker" type="color" tabindex="-1" aria-hidden="true" @change="onLinePick" />
   </div>
 </template>

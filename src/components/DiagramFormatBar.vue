@@ -4,7 +4,7 @@ import Icon from "./Icon.vue";
 import { PALETTE, resolveColor } from "../diagram/colors";
 import type { AlignMode } from "../diagram/flowLayout";
 import { FLOW_SHAPES, type FlowEdgeStyle, type FlowShape } from "../diagram/flowchart";
-import type { EdgeRoute, FontSize, NodeStyle } from "../diagram/spark";
+import { MIND_FONT_PRESETS, type EdgeRoute, type FontSize, type NodeStyle } from "../diagram/spark";
 
 /**
  * 工具栏的格式区（需求文档 5.18）：跟随选中的内容。选中节点时是颜色、字号、加粗、格式刷、恢复默认样式
@@ -25,6 +25,8 @@ const props = defineProps<{
   count?: number;
   /** 流程图选中连线时 */
   edge?: { route: EdgeRoute; style: FlowEdgeStyle } | null;
+  /** 思维导图：当前节点实际字号（像素）。没选中节点时不传 */
+  fontPx?: number;
 }>();
 
 const emit = defineEmits<{
@@ -38,7 +40,8 @@ const emit = defineEmits<{
   done: [];
 }>();
 
-type Pop = "bg" | "border" | "color" | "size" | "shape" | "align" | "route" | "line";
+type ColorKey = "bg" | "border" | "color" | "linecolor";
+type Pop = ColorKey | "size" | "shape" | "align" | "route" | "line";
 const open = ref<Pop | null>(null);
 const root = ref<HTMLElement | null>(null);
 
@@ -76,15 +79,42 @@ const LINE_STYLES: { id: FlowEdgeStyle; label: string }[] = [
   { id: "thick", label: "粗线" },
 ];
 
-const COLOR_KEYS: { key: "bg" | "border" | "color"; label: string; glyph: string }[] = [
-  { key: "bg", label: "背景色", glyph: "bg" },
-  { key: "border", label: "边框色", glyph: "border" },
-  { key: "color", label: "文字颜色", glyph: "text" },
-];
+const colorKeys = computed(() => {
+  const keys: { key: ColorKey; label: string; glyph: "bg" | "border" | "text" | "line" }[] = [
+    { key: "bg", label: "背景色", glyph: "bg" },
+    { key: "border", label: "边框色", glyph: "border" },
+    { key: "color", label: "文字颜色", glyph: "text" },
+  ];
+  if (props.kind === "mind") keys.push({ key: "linecolor", label: "连线颜色", glyph: "line" });
+  return keys;
+});
 
-/** 色条显示的颜色：没设时显示为空 */
-const strip = (key: "bg" | "border" | "color") => resolveColor(props.style?.[key], props.dark) ?? "transparent";
-const sizeLabel = computed(() => SIZES.find((s) => s.id === (props.style?.size ?? "m"))!.label);
+/** 色条显示的颜色：没设时文字和填充为空，连线显示默认黑 */
+const strip = (key: ColorKey) => resolveColor(props.style?.[key], props.dark) ?? (key === "linecolor" ? "#000000" : "transparent");
+const fontChoices = computed(() => {
+  const list: number[] = [...MIND_FONT_PRESETS];
+  const px = props.fontPx;
+  if (px !== undefined && !list.includes(px)) {
+    list.push(px);
+    list.sort((a, b) => a - b);
+  }
+  return list;
+});
+const sizeLabel = computed(() => {
+  if (props.kind === "mind") return props.fontPx === undefined ? "—" : String(props.fontPx);
+  const id = props.style?.size;
+  if (typeof id === "number") return String(id);
+  return SIZES.find((s) => s.id === (id ?? "m"))!.label;
+});
+
+function pickFont(px: number) {
+  if (props.fontPx === px) {
+    open.value = null;
+    emit("done");
+    return;
+  }
+  pick({ size: px });
+}
 
 function toggle(p: Pop) {
   open.value = open.value === p ? null : p;
@@ -98,13 +128,13 @@ function pick(patch: Partial<NodeStyle>) {
 
 const custom = (v: string | undefined) => !!v && v.startsWith("#");
 const picker = ref<HTMLInputElement | null>(null);
-const pickFor = ref<"bg" | "border" | "color">("bg");
-function openPicker(key: "bg" | "border" | "color") {
+const pickFor = ref<ColorKey>("bg");
+function openPicker(key: ColorKey) {
   pickFor.value = key;
   const el = picker.value;
   if (!el) return;
   const cur = resolveColor(props.style?.[key], props.dark);
-  el.value = cur?.startsWith("#") ? cur.slice(0, 7) : "#888888";
+  el.value = cur?.startsWith("#") ? cur.slice(0, 7) : key === "linecolor" ? "#000000" : "#888888";
   el.click();
 }
 function onPick(e: Event) {
@@ -159,11 +189,12 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true)
           </button>
         </div>
       </div>
-      <div v-for="c in COLOR_KEYS" :key="c.key" class="dmenu-wrap">
+      <div v-for="c in colorKeys" :key="c.key" class="dmenu-wrap">
         <button class="dbtn icon-dd" :class="{ 'is-active': open === c.key }" :disabled="!enabled" :title="c.label" @mousedown.prevent @click="toggle(c.key)">
           <span class="dcolor">
             <svg v-if="c.glyph === 'bg'" viewBox="0 0 16 12" aria-hidden="true"><rect x="2" y="1" width="12" height="9" rx="2" class="f" /></svg>
             <svg v-else-if="c.glyph === 'border'" viewBox="0 0 16 12" aria-hidden="true"><rect x="2.5" y="1.5" width="11" height="8" rx="2" /></svg>
+            <svg v-else-if="c.glyph === 'line'" viewBox="0 0 16 12" aria-hidden="true"><path d="M1 6h14" /></svg>
             <b v-else>A</b>
             <i :style="{ background: strip(c.key) }" />
           </span>
@@ -200,8 +231,13 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true)
         <button class="dbtn dsize" :class="{ 'is-active': open === 'size' }" :disabled="!enabled" title="字号" @mousedown.prevent @click="toggle('size')">
           {{ sizeLabel }} <Icon name="down" sm />
         </button>
-        <div v-if="open === 'size'" class="dpop dp-list">
-          <button v-for="s in SIZES" :key="s.id" type="button" class="dp-item" :class="{ on: (style?.size ?? 'm') === s.id }" @mousedown.prevent @click="pick({ size: s.id === 'm' ? undefined : s.id })">{{ s.label }}</button>
+        <div v-if="open === 'size'" class="dpop dp-list" :class="{ 'dp-sizes': kind === 'mind' }">
+          <template v-if="kind === 'mind'">
+            <button v-for="n in fontChoices" :key="n" type="button" class="dp-item" :class="{ on: fontPx === n }" @mousedown.prevent @click="pickFont(n)">{{ n }}</button>
+          </template>
+          <template v-else>
+            <button v-for="s in SIZES" :key="s.id" type="button" class="dp-item" :class="{ on: (style?.size ?? 'm') === s.id }" @mousedown.prevent @click="pick({ size: s.id === 'm' ? undefined : s.id })">{{ s.label }}</button>
+          </template>
         </div>
       </div>
       <button class="dbtn icon" :class="{ 'is-active': enabled && bold }" :disabled="!enabled" title="加粗" @mousedown.prevent @click="emit('style', { bold: !bold }); emit('done')"><b>B</b></button>

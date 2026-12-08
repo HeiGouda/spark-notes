@@ -6,19 +6,29 @@ import DiagramCanvasMenu from "./DiagramCanvasMenu.vue";
 import DiagramZoom from "./DiagramZoom.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
 import {
-  addChild, addParent, addSibling, addSiblingBefore, addSummary, cleanMindText, cloneTree, countMind, eachMind, findMind, hasKids,
-  moveMany, ownerOf, parentOf, removeMind, serializeMind, textToTrees, treesToText, type MindDoc, type MindNode,
+  addChild, addParent, addSibling, addSiblingBefore, addSummary, cleanMindText, clearMindImage, cloneTree, countMind, eachMind, findMind, hasKids, pasteMindImage,
+  moveMany, ownerOf, parentOf, removeMind, serializeMind, summarySpan, textToTrees, treesToText, type MindDoc, type MindNode,
 } from "../diagram/mindmap";
 import { recall, remember } from "../diagram/clipboard";
 import { useContextMenuStore } from "../stores/contextMenu";
-import { layoutMind, type MindBox } from "../diagram/mindLayout";
-import { mindNodeColors, schemeColors, type NodeColors } from "../diagram/colors";
+import { foldButtonGeom, layoutMind, mindMinHeight, mindMinWidth, type MindBox } from "../diagram/mindLayout";
+import { mindLinkColor, mindNodeColors, schemeColors, summaryBracketColor, type NodeColors } from "../diagram/colors";
 import { patchStyle, type CanvasStyle, type NodeStyle } from "../diagram/spark";
 import { findInItems, groupMatches, replaceMatches, type DiagramMatch } from "../diagram/find";
+import { contentToViewport, hitsEditorInput, hostOrigin, liftCaretForIme, refreshImeAnchor } from "../diagram/editInput";
 import { dispatchShortcut, tipFor } from "../lib/commands";
 import { isDarkTheme } from "../lib/themes";
 import { useSettingsStore } from "../stores/settings";
 import { useNoticeStore } from "../stores/notice";
+import { useVaultStore } from "../stores/vault";
+import { api } from "../lib/api";
+import { attachmentName, clipboardFiles } from "../editor/attachments";
+import { closeImageLightbox, imageLightboxOpen, openImageLightbox } from "../editor/imageLightbox";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import {
+  NOTICE_MISSING, NOTICE_OPEN, PHOTO_DBL_MS, PHOTO_DRAG_PX, classifyMindPaste, imageBitmapSize, imageFilesFromClipboard, imageHeaderSize, joinMindImage,
+  mindPhotoRelease, mindPhotoSecondClick, sameMindFile,
+} from "../diagram/mindImage";
 import type { DiagramAction } from "../stores/diagram";
 
 const props = defineProps<{
@@ -29,6 +39,8 @@ const props = defineProps<{
   bare?: boolean;
   zoom: number;
   collapsedPaths: string[];
+  /** 这张图在笔记库里的路径，用来保存和解析 `名称.mind.assets/` */
+  path?: string;
 }>();
 const emit = defineEmits<{
   change: [text: string];
@@ -43,7 +55,18 @@ const MARGIN = 80;
 const HISTORY = 100;
 
 const settings = useSettingsStore();
+const vault = useVaultStore();
 const dark = computed(() => isDarkTheme(settings.theme));
+const broken = ref(new Set<string>());
+/** 刚保存的图片先用内存地址显示，避免再从磁盘读一遍 */
+const previews = new Map<string, string>();
+/** 这次粘贴的像素还没写进文件；图片解码后补上，不另记一步撤销 */
+const freshPaste = new Set<string>();
+let photoFollow: { id: string; at: number; x: number; y: number; elapsed: number; apart: number; armed: boolean } | null = null;
+let photoFollowTimer: number | null = null;
+let alive = true;
+/** 这张图自己打开的灯箱；关掉别的编辑器时不要把正在看的图关掉 */
+let openedHere = false;
 
 /* ---------- 文档与撤销 ---------- */
 const doc = shallowRef<MindDoc>(structuredClone(props.doc));
@@ -186,6 +209,10 @@ const colors = computed(() => {
   return out;
 });
 
+function linkStroke(id?: string) {
+  return mindLinkColor(id ? styles.value.get(id) : undefined, doc.value.canvas.linecolor, dark.value);
+}
+
 function nodeVars(id: string) {
   const c = colors.value.get(id);
   return c ? { "--n-fill": c.fill, "--n-stroke": c.stroke, "--n-text": c.text, "--n-line": c.line } : {};
@@ -195,6 +222,11 @@ const host = ref<HTMLElement | null>(null);
 const viewW = ref(800);
 const viewH = ref(600);
 let resize: ResizeObserver | null = null;
+/** 画布一滚动就重算输入框的视口坐标。输入框在 body 上，候选窗才跟着节点走 */
+const scrollTick = ref(0);
+function onCanvasScroll() {
+  scrollTick.value++;
+}
 
 /** 四周各留出一个窗口大小的空白，图比窗口小时也能拖动画布 */
 const padX = computed(() => Math.max(MARGIN, viewW.value / props.zoom));
@@ -208,12 +240,26 @@ function boxAt(id: string): MindBox | undefined {
   return layout.value.boxes.get(id);
 }
 
-/** 折叠数量标记的位置：在子节点展开的那一侧 */
-function badgeAt(b: MindBox) {
-  const y = b.underline ? b.y + b.h : b.y + b.h / 2;
-  if (b.dir === "down") return { x: b.x + b.w / 2, y: b.y + b.h + 12 };
-  if (b.dir === "left" || b.dir === "fish") return { x: b.x - 14, y };
-  return { x: b.x + b.w + 14, y };
+/** 收起 / 展开按钮：小圆贴在子节点长出来的那条边外侧。个数多时略加宽，避免数字挤出圆 */
+function foldMark(id: string) {
+  const b = boxAt(id);
+  if (!b?.foldable) return [];
+  const hidden = b.hidden;
+  const g = foldButtonGeom(hidden);
+  let x = b.x + b.w + g.out;
+  let y = b.y + b.h / 2;
+  if (b.dir === "down") {
+    x = b.x + b.w / 2;
+    y = b.y + b.h + g.out;
+  } else if (b.dir === "left" || b.dir === "fish") {
+    x = b.x - g.out;
+  }
+  return [{
+    x, y, r: g.r, hidden,
+    hit: 9,
+    arm: g.arm,
+    label: hidden > 99 ? "99+" : `+${hidden}`,
+  }];
 }
 
 /* ---------- 选中：单选、Ctrl 逐个加选、Shift 选一段同级 ---------- */
@@ -305,6 +351,13 @@ function focusSink() {
   sink.value?.focus({ preventScroll: true });
 }
 
+/** 输入框贴着窗口底边时先把画布往上滚，否则候选窗会画到左上角 */
+function liftIme() {
+  const input = sink.value;
+  const el = host.value;
+  if (input && el) liftCaretForIme(el, input);
+}
+
 function startEdit(id: string, replace: string | null, isNew = false) {
   if (props.readonly || !id) return;
   const node = findMind(doc.value, id);
@@ -316,9 +369,16 @@ function startEdit(id: string, replace: string | null, isNew = false) {
   editIsNew.value = isNew;
   draft.value = replace ?? node.text;
   void nextTick(() => {
+    liftIme();
     focusSink();
     if (replace === null || isNew) sink.value?.select();
   });
+}
+
+/** 有图片时允许说明为空；没有图片时仍收成“未命名” */
+function commitCaption(node: MindNode, text: string): string {
+  const cleaned = text.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+  return cleaned || (node.image ? "" : "未命名");
 }
 
 function finishEdit(keep: boolean) {
@@ -330,6 +390,11 @@ function finishEdit(keep: boolean) {
   const node = findMind(doc.value, id);
   if (!node || !keep) return;
   if (!raw) {
+    // 有图片时清空说明只留下图片，不把文字收成“未命名”，也不删掉节点
+    if (node.image) {
+      if (node.text) mutate((d) => void (findMind(d, id)!.text = ""), !editIsNew.value);
+      return;
+    }
     if (editIsNew.value) mutate((d) => void removeMind(d, id), false);
     return;
   }
@@ -380,7 +445,7 @@ function copySelection(cut: boolean, e?: ClipboardEvent) {
   if (!ids.length) return;
   const trees = ids.map((id) => findMind(doc.value, id)!).map((n) => cloneTree(n));
   const text = treesToText(trees);
-  remember({ kind: "mind", text, trees });
+  remember({ kind: "mind", text, trees, from: props.path });
   if (e?.clipboardData) {
     e.clipboardData.setData("text/plain", text);
     e.preventDefault();
@@ -388,13 +453,133 @@ function copySelection(cut: boolean, e?: ClipboardEvent) {
   if (cut && !props.readonly) deleteSelected();
 }
 
-/** 粘贴为选中节点的子节点（没有选中时粘贴到根节点下） */
-function pasteText(text: string) {
+function photoUrl(image: string): string {
+  const preview = previews.get(image);
+  if (preview) return preview;
+  if (!image || !props.path || !vault.root) return "";
+  return convertFileSrc(vault.absolutePath(joinMindImage(props.path, image)));
+}
+
+function clearPhotoFollow() {
+  photoFollow = null;
+  if (photoFollowTimer != null) {
+    window.clearTimeout(photoFollowTimer);
+    photoFollowTimer = null;
+  }
+  window.removeEventListener("pointerdown", onPhotoFollowDown, true);
+  window.removeEventListener("pointerup", onPhotoFollowUp, true);
+  window.removeEventListener("pointercancel", onPhotoFollowCancel, true);
+}
+
+/** 灯箱已经打开。到点只是忘掉“这下一次点击算双击”，不会推迟打开 */
+function armPhotoFollow(id: string, x: number, y: number) {
+  clearPhotoFollow();
+  photoFollow = { id, at: performance.now(), x, y, elapsed: 0, apart: 0, armed: false };
+  window.addEventListener("pointerdown", onPhotoFollowDown, true);
+  window.addEventListener("pointerup", onPhotoFollowUp, true);
+  window.addEventListener("pointercancel", onPhotoFollowCancel, true);
+  photoFollowTimer = window.setTimeout(() => {
+    if (photoFollow?.armed) return;
+    clearPhotoFollow();
+  }, PHOTO_DBL_MS);
+}
+
+function onPhotoFollowDown(e: PointerEvent) {
+  const f = photoFollow;
+  if (!f || e.button !== 0) return;
+  f.elapsed = performance.now() - f.at;
+  f.apart = Math.hypot(e.clientX - f.x, e.clientY - f.y);
+  f.x = e.clientX;
+  f.y = e.clientY;
+  if (mindPhotoSecondClick({ elapsedMs: f.elapsed, apartPx: f.apart, movedPx: 0, primaryButton: true }) !== "edit") {
+    clearPhotoFollow();
+    return;
+  }
+  f.armed = true;
+}
+
+function onPhotoFollowUp(e: PointerEvent) {
+  const f = photoFollow;
+  if (!f?.armed || e.button !== 0) return;
+  const movedPx = Math.hypot(e.clientX - f.x, e.clientY - f.y);
+  const id = f.id;
+  const action = mindPhotoSecondClick({ elapsedMs: f.elapsed, apartPx: f.apart, movedPx, primaryButton: true });
+  clearPhotoFollow();
+  if (action !== "edit") return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeImageLightbox();
+  openedHere = false;
+  startEdit(id, null);
+}
+
+function onPhotoFollowCancel() {
+  clearPhotoFollow();
+}
+
+/** 点在图片上才放大；点文字和两侧空白只选中。找不到的图片不放大。双击会再把它关掉并编辑说明 */
+function openPhoto(id: string, x: number, y: number) {
+  if (!alive || editing.value) return;
+  const node = findMind(doc.value, id);
+  if (!node?.image || broken.value.has(id)) return;
+  const src = photoUrl(node.image);
+  if (!src) return;
+  openedHere = true;
+  openImageLightbox(src, node.text);
+  armPhotoFollow(id, x, y);
+}
+
+function hitPhoto(target: EventTarget | null): boolean {
+  const el = target as Element | null;
+  return !!el?.closest?.("[data-photo]");
+}
+
+/** 贴到另一张图时按路径复制文件；同一张图共用原路径。读不到的图片丢掉，只留文字 */
+async function importMindImages(trees: MindNode[], from: string, to: string): Promise<boolean> {
+  const links = new Set<string>();
+  const collect = (n: MindNode) => {
+    if (n.image) links.add(n.image);
+    n.children.forEach(collect);
+    n.summaries?.forEach((s) => collect(s.node));
+  };
+  trees.forEach(collect);
+  const map = new Map<string, string | null>();
+  let dropped = false;
+  await Promise.all([...links].map(async (link) => {
+    try {
+      if (!vault.root) throw new Error("未打开笔记库");
+      map.set(link, await api.copyAttachment(vault.root, from, link, to));
+    } catch {
+      map.set(link, null);
+      dropped = true;
+    }
+  }));
+  const apply = (n: MindNode) => {
+    if (n.image) {
+      const next = map.get(n.image);
+      if (next) n.image = next;
+      else clearMindImage(n);
+    }
+    n.children.forEach(apply);
+    n.summaries?.forEach((s) => apply(s.node));
+  };
+  trees.forEach(apply);
+  return dropped;
+}
+
+/** 粘贴为选中节点的子节点（没有选中时粘贴到根节点下）。系统剪贴板的纯文字不含图片 */
+async function pasteText(text: string) {
   if (props.readonly || !text.trim()) return;
   const target = selected.value || doc.value.root.id;
   const clip = recall("mind", text);
   const trees = clip ? clip.trees.map((t) => cloneTree(t)) : textToTrees(text);
   if (!trees.length) return;
+  if (clip?.from && props.path && !sameMindFile(clip.from, props.path)) {
+    const dropped = await importMindImages(trees, clip.from, props.path);
+    if (!alive) return;
+    if (dropped) useNoticeStore().inform(NOTICE_MISSING);
+  }
+  if (props.readonly) return;
   mutate((d) => {
     const parent = findMind(d, target);
     if (parent) parent.children.push(...trees);
@@ -403,6 +588,85 @@ function pasteText(text: string) {
   selection.value = trees.map((t) => t.id);
   selected.value = trees[trees.length - 1].id;
   void nextTick(() => scrollIntoView(selected.value));
+}
+
+/** 图片只贴到主选中节点；没有选中时在根下新建一个只有图片的子节点。不改手动宽度 */
+async function pasteImageFiles(files: File[]) {
+  if (props.readonly || editing.value) return;
+  const target = selected.value;
+  const decision = classifyMindPaste(files);
+  if (decision.kind === "none") return;
+  if (decision.kind === "reject") {
+    useNoticeStore().inform(decision.notice);
+    return;
+  }
+  if (decision.notice) useNoticeStore().inform(decision.notice);
+  if (!vault.root || !props.path) {
+    useNoticeStore().inform("还没有打开笔记库，图片没有保存");
+    return;
+  }
+  const file = decision.file;
+  const preview = URL.createObjectURL(file);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch {
+    URL.revokeObjectURL(preview);
+    useNoticeStore().inform(NOTICE_OPEN);
+    return;
+  }
+  if (!alive || props.readonly || editing.value) {
+    URL.revokeObjectURL(preview);
+    return;
+  }
+  // 宽高从文件头读，不解码像素。认不出时先显示节点，后台解码补上，不挡这一步
+  const header = imageHeaderSize(bytes);
+  const later = header ? null : imageBitmapSize(file);
+  let link: string;
+  try {
+    link = await api.saveAttachment(vault.root, props.path, attachmentName(file), bytes);
+  } catch (err) {
+    URL.revokeObjectURL(preview);
+    useNoticeStore().report("保存附件失败", err);
+    return;
+  }
+  if (!alive || props.readonly || editing.value) {
+    URL.revokeObjectURL(preview);
+    return;
+  }
+  previews.set(link, preview);
+  let id: string | null = null;
+  mutate((d) => {
+    id = pasteMindImage(d, target, link, header?.iw, header?.ih);
+  });
+  if (!id) {
+    previews.delete(link);
+    URL.revokeObjectURL(preview);
+    return;
+  }
+  const placed = id;
+  freshPaste.add(placed);
+  broken.value = new Set([...broken.value].filter((x) => x !== placed));
+  if (!target) select(placed);
+  else void nextTick(() => scrollIntoView(placed));
+  if (later) {
+    void later.then((size) => {
+      if (size) applyFreshSize(placed, link, size.iw, size.ih);
+    });
+  }
+}
+
+/** 解码得到的像素写进同一次粘贴，不再压入新的撤销步骤 */
+function applyFreshSize(id: string, link: string, iw: number, ih: number) {
+  if (!alive || !freshPaste.has(id)) return;
+  const node = findMind(doc.value, id);
+  if (!node || node.image !== link) return;
+  const w = Math.max(1, Math.round(iw));
+  const h = Math.max(1, Math.round(ih));
+  if (node.iw === w && node.ih === h) return;
+  node.iw = w;
+  node.ih = h;
+  commit();
 }
 
 function onCopy(e: ClipboardEvent) {
@@ -416,15 +680,34 @@ function onCut(e: ClipboardEvent) {
 }
 
 function onPaste(e: ClipboardEvent) {
-  if (editing.value) return;
+  const files = clipboardFiles(e.clipboardData);
+  // 正在改文字时忽略图片，不让文件名写进说明
+  if (editing.value) {
+    if (files.length) e.preventDefault();
+    return;
+  }
   e.preventDefault();
-  pasteText(e.clipboardData?.getData("text/plain") ?? "");
+  if (files.length) void pasteImageFiles(files);
+  else void pasteText(e.clipboardData?.getData("text/plain") ?? "");
 }
 
-/** 右键菜单里的“粘贴”拿不到粘贴事件，直接读系统剪贴板 */
+/** 右键菜单里的“粘贴”拿不到粘贴事件，先读剪贴板里的图片，没有再读文字 */
 async function pasteFromMenu() {
+  if (props.readonly) return;
   try {
-    pasteText(await navigator.clipboard.readText());
+    if (navigator.clipboard?.read) {
+      const items = await navigator.clipboard.read();
+      const files = await imageFilesFromClipboard(items);
+      if (files.length) {
+        await pasteImageFiles(files);
+        return;
+      }
+    }
+  } catch {
+    // 只有文字时 read() 可能失败，下面再读纯文字
+  }
+  try {
+    await pasteText(await navigator.clipboard.readText());
   } catch (err) {
     useNoticeStore().report("读取剪贴板失败", err);
   }
@@ -484,7 +767,7 @@ const isFish = computed(() => {
   return doc.value.canvas.structure === "fishbone";
 });
 
-/** 概要：选中的节点都是同一父节点下的普通子节点 */
+/** 概要：选中的节点能落在同一段同级分支上（跨层时用包含它们的最近一层） */
 const summaryProblem = computed(() => {
   void version.value;
   if (isFish.value) return "鱼骨图不显示概要";
@@ -493,7 +776,7 @@ const summaryProblem = computed(() => {
   if (ids.includes(doc.value.root.id)) return "根节点不能加概要";
   const owners = ids.map((id) => ownerOf(doc.value, id));
   if (owners.some((o) => !o || o.summary)) return "概要节点不能再加概要";
-  if (owners.some((o) => o!.parent !== owners[0]!.parent)) return "概要只能加在同一层的相邻节点上";
+  if (!summarySpan(doc.value, ids)) return "选中的节点里有上下级，不能放在同一个概要里";
   return null;
 });
 
@@ -659,7 +942,9 @@ function run(action: DiagramAction) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (imageLightboxOpen()) return;
   if (editing.value) {
+    if (!composing.value && !e.isComposing && (e.key === "Process" || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey))) liftIme();
     if (composing.value || e.isComposing) return;
     // Shift+Enter 换行，交给输入框
     if (e.key === "Enter" && e.shiftKey) return;
@@ -720,7 +1005,10 @@ function onKey(e: KeyboardEvent) {
   }
   // 直接打字即替换节点文字；输入法开始组字时同样进入编辑
   const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey;
-  if ((printable || e.key === "Process") && !props.readonly && selected.value) startEdit(selected.value, "");
+  if ((printable || e.key === "Process") && !props.readonly && selected.value) {
+    liftIme();
+    startEdit(selected.value, "");
+  }
   else e.preventDefault();
 }
 
@@ -743,39 +1031,109 @@ function resetSpace() {
 function onCompositionStart() {
   composing.value = true;
   if (!editing.value && !props.readonly && selected.value) startEdit(selected.value, "");
+  const el = sink.value;
+  if (!el || !editing.value) return;
+  el.classList.add("is-editing");
+  liftIme();
+  void el.offsetHeight;
+  refreshImeAnchor();
 }
 
+/** 鼠标正按在输入框上时，忽略这次失焦（点文字会先 blur 再把光标放回去） */
+let sinkPointer = false;
+function onSinkPointerUp() {
+  sinkPointer = false;
+  window.removeEventListener("mouseup", onSinkPointerUp, true);
+}
+function onSinkPointerDown(e: MouseEvent) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  sinkPointer = true;
+  window.addEventListener("mouseup", onSinkPointerUp, true);
+}
 function onBlur() {
   resetSpace();
+  if (sinkPointer) return;
   if (editing.value && !dragging.value) finishEdit(true);
 }
 
-/* ---------- 输入框位置 ---------- */
+/* ---------- 输入框位置：视口坐标，给 Windows 输入法用 ---------- */
 const sinkStyle = computed(() => {
-  const b = boxAt(editing.value ?? selected.value);
-  if (!b) return { left: "0px", top: "0px" };
+  void scrollTick.value;
+  const id = editing.value ?? selected.value;
+  const b = boxAt(id);
+  const el = host.value;
+  if (!b || !el) return { position: "fixed" as const, left: "0px", top: "0px" };
   const z = props.zoom;
-  const w = Math.max(b.w, 140);
+  const manual = id ? findMind(doc.value, id)?.w : undefined;
+  // 有图片时编辑框只盖住图片下面的说明，图片本身留在上面
+  const w = b.photo ? b.w : manual ? b.w : Math.max(b.w, 140);
+  const textTop = b.photo ? b.y + b.captionTop : b.y;
+  const textH = b.photo ? Math.max(b.lineH, b.h - b.captionTop - (b.lines.length ? b.padY : 0)) : b.h;
+  const p = contentToViewport((offsetX.value + b.x) * z, (offsetY.value + textTop) * z, hostOrigin(el));
+  const width = w * z;
+  const height = textH * z;
   return {
-    left: `${(offsetX.value + b.x) * z}px`,
-    top: `${(offsetY.value + b.y) * z}px`,
-    width: `${w * z}px`,
-    minHeight: `${b.h * z}px`,
-    padding: `${b.padY * z}px ${b.padX * z}px`,
+    position: "fixed" as const,
+    left: `${p.left}px`,
+    top: `${p.top}px`,
+    width: `${width}px`,
+    minHeight: `${height}px`,
+    padding: b.photo ? `0px ${b.padX * z}px` : `${b.padY * z}px ${b.padX * z}px`,
+    textAlign: b.photo ? "center" as const : "left" as const,
     fontSize: `${b.size * z}px`,
     lineHeight: `${b.lineH * z}px`,
     fontWeight: String(b.weight),
+    whiteSpace: "pre-wrap" as const,
+    overflowWrap: "break-word" as const,
   };
 });
 
-/* ---------- 鼠标：选中、拖动节点、拖动画布 ---------- */
+/* ---------- 鼠标：选中、拖动节点、拖动画布、拖动手柄改大小 ---------- */
 type Drop = { id: string; where: "child" | "before" | "after" };
+type ResizeDir = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+const RESIZE_AXIS: Record<ResizeDir, { x: -1 | 0 | 1; y: -1 | 0 | 1 }> = {
+  e: { x: 1, y: 0 }, w: { x: -1, y: 0 }, n: { x: 0, y: -1 }, s: { x: 0, y: 1 },
+  ne: { x: 1, y: -1 }, nw: { x: -1, y: -1 }, se: { x: 1, y: 1 }, sw: { x: -1, y: 1 },
+};
+/** 与选框 .mind-focus 的外扩一致；热区沿这条边，不另画方点 */
+const FRAME = 3;
+const EDGE = 8;
+function resizeCursor(dir: ResizeDir): string {
+  if (dir === "e" || dir === "w") return "ew-resize";
+  if (dir === "n" || dir === "s") return "ns-resize";
+  if (dir === "ne" || dir === "sw") return "nesw-resize";
+  return "nwse-resize";
+}
+/** 贴着选框四条边和四个角的透明热区，角在边上，后画的盖住边 */
+function frameHits(b: MindBox) {
+  const x = b.x - FRAME;
+  const y = b.y - FRAME;
+  const r = b.x + b.w + FRAME;
+  const bt = b.y + b.h + FRAME;
+  const half = EDGE / 2;
+  const spanW = Math.max(0, r - x - EDGE);
+  const spanH = Math.max(0, bt - y - EDGE);
+  return [
+    { dir: "n" as const, x: x + half, y: y - half, w: spanW, h: EDGE },
+    { dir: "s" as const, x: x + half, y: bt - half, w: spanW, h: EDGE },
+    { dir: "w" as const, x: x - half, y: y + half, w: EDGE, h: spanH },
+    { dir: "e" as const, x: r - half, y: y + half, w: EDGE, h: spanH },
+    { dir: "nw" as const, x: x - half, y: y - half, w: EDGE, h: EDGE },
+    { dir: "ne" as const, x: r - half, y: y - half, w: EDGE, h: EDGE },
+    { dir: "sw" as const, x: x - half, y: bt - half, w: EDGE, h: EDGE },
+    { dir: "se" as const, x: r - half, y: bt - half, w: EDGE, h: EDGE },
+  ];
+}
+function showFrameResize(id: string): boolean {
+  return !props.readonly && !editing.value && id === selected.value && selection.value.length === 1;
+}
 const dragging = ref<string | null>(null);
 const dragPos = ref({ x: 0, y: 0 });
 const drop = ref<Drop | null>(null);
 /** 按下的是节点、拖动画布还是框选；框选时 base 为按下前的选中（Ctrl 框选是加选） */
 let press: {
-  kind: "node" | "pan" | "marquee";
+  kind: "node" | "pan" | "marquee" | "resize";
   id: string | null;
   x: number;
   y: number;
@@ -783,8 +1141,15 @@ let press: {
   scrollY: number;
   moved: boolean;
   drag: boolean;
+  /** 按下时落在图片上，松手且几乎没移动才打开放大 */
+  photo?: boolean;
   base: string[];
   start: { x: number; y: number };
+  dir?: ResizeDir;
+  startW?: number;
+  startH?: number;
+  minW?: number;
+  minH?: number;
 } | null = null;
 const marquee = ref<{ x: number; y: number; w: number; h: number } | null>(null);
 const panning = ref(false);
@@ -858,11 +1223,38 @@ const dropPreview = computed(() => {
 });
 
 function onMouseDown(e: MouseEvent) {
+  clearPhotoFollow();
   if (e.button !== 0 && e.button !== 1) return;
+  // 左键点在正在编辑的输入框上：不要提交，也不要 preventDefault，浏览器才能把光标放到点中的字上
+  if (e.button === 0 && hitsEditorInput(e.target, sink.value)) return;
+  const handle = (e.target as Element).closest<SVGElement>("[data-resize]");
+  if (e.button === 0 && handle && !props.readonly) {
+    e.preventDefault();
+    if (editing.value) finishEdit(true);
+    const id = handle.closest<SVGGElement>("[data-id]")?.dataset.id;
+    const b = id ? boxAt(id) : undefined;
+    const dir = handle.dataset.resize as ResizeDir | undefined;
+    if (!id || !b || !dir || !RESIZE_AXIS[dir]) return;
+    if (!(selected.value === id && selection.value.length === 1)) select(id);
+    press = {
+      kind: "resize", id, dir, x: e.clientX, y: e.clientY,
+      scrollX: 0, scrollY: 0, moved: false, drag: false, base: [], start: toCanvas(e),
+      startW: b.w, startH: b.h, minW: mindMinWidth(b.padX, b.size), minH: mindMinHeight(b.padY, b.lineH),
+    };
+    document.body.style.cursor = resizeCursor(dir);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return;
+  }
   const target = (e.target as Element).closest<SVGGElement>("[data-id]");
   if (e.button === 0 && (e.target as Element).closest(".mind-badge")) return;
   if (editing.value && (e.button === 1 || target?.dataset.id !== editing.value)) finishEdit(true);
-  if (editing.value) return;
+  if (editing.value) {
+    // 点在当前节点上、但没点到输入框：保持编辑，别让这次按下把焦点带走后 blur 把编辑关掉
+    e.preventDefault();
+    sink.value?.focus({ preventScroll: true });
+    return;
+  }
   e.preventDefault();
   const pan = e.button === 1 || space.down;
   const id = pan ? null : target?.dataset.id ?? null;
@@ -877,6 +1269,7 @@ function onMouseDown(e: MouseEvent) {
     id, x: e.clientX, y: e.clientY, scrollX: host.value!.scrollLeft, scrollY: host.value!.scrollTop, moved: false, drag: !multi,
     base: e.ctrlKey || e.metaKey ? [...selection.value] : [],
     start: toCanvas(e),
+    photo: !!(id && hitPhoto(e.target)),
   };
   if (pan) {
     space.used = true;
@@ -894,9 +1287,27 @@ function onMouseDown(e: MouseEvent) {
 
 function onMouseMove(e: MouseEvent) {
   if (!press) return;
+  if (press.kind === "resize") {
+    const dx = (e.clientX - press.x) / props.zoom;
+    const dy = (e.clientY - press.y) / props.zoom;
+    if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < PHOTO_DRAG_PX) return;
+    if (!press.moved) {
+      past.push(structuredClone(doc.value));
+      if (past.length > HISTORY) past.shift();
+      future.length = 0;
+    }
+    press.moved = true;
+    const node = press.id ? findMind(doc.value, press.id) : null;
+    const axis = press.dir ? RESIZE_AXIS[press.dir] : undefined;
+    if (!node || !axis) return;
+    if (axis.x) node.w = Math.round(Math.max(press.minW!, press.startW! + dx * axis.x));
+    if (axis.y) node.h = Math.round(Math.max(press.minH!, press.startH! + dy * axis.y));
+    version.value++;
+    return;
+  }
   const dx = e.clientX - press.x;
   const dy = e.clientY - press.y;
-  if (!press.moved && Math.hypot(dx, dy) < 4) return;
+  if (!press.moved && Math.hypot(dx, dy) < PHOTO_DRAG_PX) return;
   press.moved = true;
   if (press.kind === "pan") {
     host.value!.scrollLeft = press.scrollX - dx;
@@ -926,9 +1337,10 @@ function onMouseMove(e: MouseEvent) {
   drop.value = dropAt(p);
 }
 
-function onMouseUp() {
+function onMouseUp(e: MouseEvent) {
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
+  document.body.style.cursor = "";
   const id = dragging.value;
   const target = drop.value;
   const ids = [...moving.value];
@@ -944,6 +1356,33 @@ function onMouseUp() {
   marquee.value = null;
   panning.value = false;
   press = null;
+  if (p?.kind === "node" && p.id) {
+    const movedPx = p.moved ? PHOTO_DRAG_PX : Math.hypot(e.clientX - p.x, e.clientY - p.y);
+    const action = mindPhotoRelease({
+      onPhoto: !!p.photo,
+      movedPx,
+      broken: broken.value.has(p.id),
+      hasImage: !!findMind(doc.value, p.id)?.image,
+      detail: e.detail,
+    });
+    if (action === "edit") {
+      clearPhotoFollow();
+      if (imageLightboxOpen()) closeImageLightbox();
+      openedHere = false;
+      startEdit(p.id, null);
+    } else if (action === "open") openPhoto(p.id, p.x, p.y);
+  }
+  if (p?.kind === "resize") {
+    if (p.moved && p.id) {
+      const node = findMind(doc.value, p.id);
+      const b = boxAt(p.id);
+        if (node && b && p.dir && RESIZE_AXIS[p.dir].y) {
+          if ((node.h ?? 0) <= b.contentH + 0.5) delete node.h;
+        }
+      commit();
+    }
+    return focusSink();
+  }
   if (!id || !target) return focusSink();
   mutate((d) => void moveMany(d, ids, target.id, target.where));
   if (target.where === "child" && collapsed.value.has(target.id)) toggleFold(target.id);
@@ -1022,6 +1461,13 @@ function onFoldOutside(e: MouseEvent) {
 }
 
 function onDblClick(e: MouseEvent) {
+  clearPhotoFollow();
+  if (openedHere && imageLightboxOpen()) {
+    closeImageLightbox();
+    openedHere = false;
+  }
+  if (hitsEditorInput(e.target, sink.value)) return;
+  if ((e.target as Element).closest("[data-resize]")) return;
   const target = (e.target as Element).closest<SVGGElement>("[data-id]");
   if (target?.dataset.id) startEdit(target.dataset.id, null);
 }
@@ -1108,6 +1554,7 @@ onMounted(() => {
   });
   if (host.value) {
     resize.observe(host.value);
+    host.value.addEventListener("scroll", onCanvasScroll, { passive: true });
     viewW.value = host.value.clientWidth;
     viewH.value = host.value.clientHeight;
   }
@@ -1117,11 +1564,72 @@ onMounted(() => {
   });
 });
 
+/** 这次 load/error 必须还是节点上的那张图。撤销之后旧元素的解码结果不能写回来 */
+function eventPhoto(id: string, e: Event): { node: MindNode; img: HTMLImageElement } | null {
+  const img = e.target as HTMLImageElement | null;
+  const link = img?.dataset.link || "";
+  const node = link ? findMind(doc.value, id) : undefined;
+  if (!img || !node?.image || node.image !== link) return null;
+  return { node, img };
+}
+
+function onPhotoLoad(id: string, e: Event) {
+  if (!alive) return;
+  const hit = eventPhoto(id, e);
+  if (!hit) return;
+  const { node, img } = hit;
+  if (broken.value.has(id)) {
+    const next = new Set(broken.value);
+    next.delete(id);
+    broken.value = next;
+  }
+  if (!img.naturalWidth || !img.naturalHeight) {
+    freshPaste.delete(id);
+    return;
+  }
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  if (node.iw === iw && node.ih === ih) {
+    freshPaste.delete(id);
+    return;
+  }
+  node.iw = iw;
+  node.ih = ih;
+  // 刚贴上的图把像素补进同一次撤销；打开旧文件时只改内存，不为此写盘
+  if (freshPaste.delete(id)) commit();
+  else version.value++;
+}
+
+function onPhotoError(id: string, e: Event) {
+  const hit = eventPhoto(id, e);
+  if (!hit) return;
+  const fresh = freshPaste.delete(id);
+  if (!broken.value.has(id)) {
+    const next = new Set(broken.value);
+    next.add(id);
+    broken.value = next;
+  }
+  if (fresh && alive && hit.node.image) useNoticeStore().inform(NOTICE_OPEN);
+}
+
+function captionX(b: MindBox): number {
+  return b.photo ? b.x + b.w / 2 : b.x + b.padX;
+}
+
 onBeforeUnmount(() => {
+  alive = false;
+  clearPhotoFollow();
+  for (const url of previews.values()) URL.revokeObjectURL(url);
+  previews.clear();
+  if (openedHere) closeImageLightbox();
   resize?.disconnect();
+  host.value?.removeEventListener("scroll", onCanvasScroll);
+  window.removeEventListener("mouseup", onSinkPointerUp, true);
   document.removeEventListener("mousedown", onFoldOutside, true);
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
+  document.body.style.cursor = "";
+  if (press?.kind === "resize" && press.moved) commit();
   if (editing.value) finishEdit(true);
 });
 
@@ -1158,7 +1666,7 @@ const find = {
     if (!m) return;
     mutate((d) => {
       const n = findMind(d, m.item)!;
-      n.text = cleanMindText(replaceMatches(n.text, [m], pattern, replacement, regex));
+      n.text = commitCaption(n, replaceMatches(n.text, [m], pattern, replacement, regex));
     });
   },
   replaceAll(pattern: RegExp, replacement: string, regex: boolean): number {
@@ -1167,7 +1675,7 @@ const find = {
     mutate((d) => {
       for (const [id, list] of groupMatches(ms)) {
         const n = findMind(d, id)!;
-        n.text = cleanMindText(replaceMatches(n.text, list, pattern, replacement, regex));
+        n.text = commitCaption(n, replaceMatches(n.text, list, pattern, replacement, regex));
       }
     });
     return ms.length;
@@ -1194,7 +1702,13 @@ function replaceDoc(d: MindDoc) {
 defineExpose({ run, selectText, focus: focusSink, find, replaceDoc, svgElement: () => host.value?.querySelector("svg") ?? null });
 
 const canDelete = computed(() => !props.readonly && topSelection().length > 0);
-const bracketColor = (id: string) => colors.value.get(id)?.line;
+const bracketColor = (id: string) => {
+  const c = colors.value.get(id);
+  if (!c) return undefined;
+  const style = styles.value.get(id);
+  const own = style?.linecolor ? mindLinkColor(style, undefined, dark.value) : undefined;
+  return summaryBracketColor(c, scheme.value.line, own);
+};
 </script>
 
 <template>
@@ -1209,7 +1723,7 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
       <button class="dbtn" :disabled="readonly || !selected || selected === doc.root.id" :title="tipFor('插入父主题', 'diagram.addParent')" @mousedown.prevent @click="run('addParent')">
         <Icon name="parent" sm />父主题
       </button>
-      <button class="dbtn" :disabled="readonly || isFish" :title="isFish ? '鱼骨图不显示概要' : tipFor('给选中的相邻同级节点加概要', 'diagram.summary')" @mousedown.prevent @click="run('summary')">
+      <button class="dbtn" :disabled="readonly || isFish" :title="isFish ? '鱼骨图不显示概要' : tipFor('给选中的节点加概要，跨层时概括它们所在的那段分支', 'diagram.summary')" @mousedown.prevent @click="run('summary')">
         <Icon name="brace" sm />概要
       </button>
       <span class="dsep" />
@@ -1221,6 +1735,7 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
         kind="mind"
         :enabled="!readonly && selection.length > 0"
         :style="focusStyle"
+        :font-px="boxAt(selected)?.size"
         :bold="(boxAt(selected)?.weight ?? 400) >= 600"
         :dark="dark"
         :painter="painter"
@@ -1255,8 +1770,8 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
           xmlns="http://www.w3.org/2000/svg"
         >
           <g :transform="`translate(${offsetX} ${offsetY})`">
-            <path v-if="layout.spine" class="mind-spine" :d="layout.spine" :style="{ stroke: scheme.line }" />
-            <path v-for="l in layout.links" :key="l.to" class="mind-link" :class="{ 'is-bone': isFish && boxAt(l.to)?.depth === 1 }" :d="l.d" :style="{ stroke: colors.get(l.to)?.line }" />
+            <path v-if="layout.spine" class="mind-spine" :d="layout.spine" :style="{ stroke: linkStroke() }" />
+            <path v-for="l in layout.links" :key="l.to" class="mind-link" :class="{ 'is-bone': isFish && boxAt(l.to)?.depth === 1 }" :d="l.d" :style="{ stroke: linkStroke(l.to) }" />
             <path v-for="br in layout.brackets" :key="`b${br.id}`" class="mind-bracket" :d="br.d" :style="{ stroke: bracketColor(br.id) }" />
             <g
               v-for="id in layout.order"
@@ -1298,16 +1813,44 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
                 :height="boxAt(id)!.h - 4"
                 rx="3"
               />
-              <line
-                v-if="boxAt(id)!.underline"
-                class="mind-underline"
-                :x1="boxAt(id)!.x"
-                :x2="boxAt(id)!.x + boxAt(id)!.w"
-                :y1="boxAt(id)!.y + boxAt(id)!.h"
-                :y2="boxAt(id)!.y + boxAt(id)!.h"
-              />
+              <foreignObject
+                v-if="boxAt(id)!.photo && photoUrl(findMind(doc, id)?.image || '') && !broken.has(id)"
+                class="mind-photo"
+                data-photo=""
+                :x="boxAt(id)!.x + boxAt(id)!.photo!.x"
+                :y="boxAt(id)!.y + boxAt(id)!.photo!.y"
+                :width="boxAt(id)!.photo!.w"
+                :height="boxAt(id)!.photo!.h"
+              >
+                <div xmlns="http://www.w3.org/1999/xhtml" class="mind-photo-html">
+                  <img
+                    :key="findMind(doc, id)?.image"
+                    :src="photoUrl(findMind(doc, id)?.image || '')"
+                    :data-link="findMind(doc, id)?.image || ''"
+                    alt=""
+                    draggable="false"
+                    decoding="async"
+                    @load="onPhotoLoad(id, $event)"
+                    @error="onPhotoError(id, $event)"
+                  />
+                </div>
+              </foreignObject>
+              <g v-else-if="boxAt(id)!.photo" class="mind-photo-miss">
+                <rect
+                  :x="boxAt(id)!.x + boxAt(id)!.photo!.x"
+                  :y="boxAt(id)!.y + boxAt(id)!.photo!.y"
+                  :width="boxAt(id)!.photo!.w"
+                  :height="boxAt(id)!.photo!.h"
+                  rx="3"
+                />
+                <text
+                  :x="boxAt(id)!.x + boxAt(id)!.photo!.x + boxAt(id)!.photo!.w / 2"
+                  :y="boxAt(id)!.y + boxAt(id)!.photo!.y + boxAt(id)!.photo!.h / 2 + 4"
+                  text-anchor="middle"
+                >找不到图片</text>
+              </g>
               <text
-                v-if="id !== editing"
+                v-if="id !== editing && boxAt(id)!.lines.length"
                 class="mind-text"
                 :font-size="boxAt(id)!.size"
                 :font-weight="boxAt(id)!.weight"
@@ -1315,18 +1858,37 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
                 <tspan
                   v-for="(line, i) in boxAt(id)!.lines"
                   :key="i"
-                  :x="boxAt(id)!.x + boxAt(id)!.padX"
-                  :y="boxAt(id)!.y + boxAt(id)!.padY + i * boxAt(id)!.lineH + boxAt(id)!.lineH * 0.7"
+                  :x="captionX(boxAt(id)!)"
+                  :text-anchor="boxAt(id)!.photo ? 'middle' : 'start'"
+                  :y="boxAt(id)!.y + boxAt(id)!.captionTop + i * boxAt(id)!.lineH + boxAt(id)!.lineH * 0.7"
                 >{{ line }}</tspan>
               </text>
+              <g v-if="showFrameResize(id)" class="mind-handles">
+                <rect
+                  v-for="h in frameHits(boxAt(id)!)"
+                  :key="h.dir"
+                  class="mind-handle"
+                  :class="'is-' + h.dir"
+                  :x="h.x"
+                  :y="h.y"
+                  :width="h.w"
+                  :height="h.h"
+                  :data-resize="h.dir"
+                />
+              </g>
               <g
-                v-if="boxAt(id)!.hidden"
+                v-for="m in foldMark(id)"
+                :key="`${id}-fold`"
                 class="mind-badge"
+                :class="{ 'is-open': !m.hidden }"
                 @mousedown.stop.prevent
                 @click.stop="toggleFold(id)"
               >
-                <circle :cx="badgeAt(boxAt(id)!).x" :cy="badgeAt(boxAt(id)!).y" r="10" />
-                <text :x="badgeAt(boxAt(id)!).x" :y="badgeAt(boxAt(id)!).y + 3.5" text-anchor="middle">{{ boxAt(id)!.hidden > 99 ? "99+" : `+${boxAt(id)!.hidden}` }}</text>
+                <title>{{ m.hidden ? "展开" : "收起" }}</title>
+                <circle class="mind-badge-hit" :cx="m.x" :cy="m.y" :r="m.hit" />
+                <circle :cx="m.x" :cy="m.y" :r="m.r" />
+                <text v-if="m.hidden" :x="m.x" :y="m.y + 2.8" text-anchor="middle">{{ m.label }}</text>
+                <line v-else class="mind-fold-mark" :x1="m.x - m.arm" :x2="m.x + m.arm" :y1="m.y" :y2="m.y" />
               </g>
             </g>
             <g v-if="dropPreview" class="mind-preview">
@@ -1336,25 +1898,29 @@ const bracketColor = (id: string) => colors.value.get(id)?.line;
             <rect v-if="marquee" class="diagram-marquee" :x="marquee.x" :y="marquee.y" :width="marquee.w" :height="marquee.h" />
           </g>
         </svg>
-        <textarea
-          ref="sink"
-          v-model="draft"
-          class="diagram-input"
-          :class="{ 'is-editing': editing }"
-          :style="sinkStyle"
-          :rows="editing ? Math.max(1, draft.split('\n').length) : 1"
-          spellcheck="false"
-          :readonly="readonly"
-          aria-label="节点文字"
-          @keydown="onKey"
-          @keyup="onKeyUp"
-          @copy="onCopy"
-          @cut="onCut"
-          @paste="onPaste"
-          @compositionstart="onCompositionStart"
-          @compositionend="composing = false"
-          @blur="onBlur"
-        />
+        <Teleport to="body">
+          <textarea
+            ref="sink"
+            v-model="draft"
+            class="diagram-input"
+            :class="{ 'is-editing': editing }"
+            :style="sinkStyle"
+            :rows="editing ? Math.max(1, draft.split('\n').length) : 1"
+            spellcheck="false"
+            :readonly="readonly"
+            aria-label="节点文字"
+            @mousedown="onSinkPointerDown"
+            @dblclick.stop
+            @keydown="onKey"
+            @keyup="onKeyUp"
+            @copy="onCopy"
+            @cut="onCut"
+            @paste="onPaste"
+            @compositionstart="onCompositionStart"
+            @compositionend="composing = false"
+            @blur="onBlur"
+          />
+        </Teleport>
         <div v-if="dragging" class="mind-ghost" :style="{ left: `${(offsetX + dragPos.x) * zoom + 12}px`, top: `${(offsetY + dragPos.y) * zoom + 8}px` }">
           {{ moving.length > 1 ? `拖动 ${moving.length} 个` : findMind(doc, dragging)?.text.split("\n")[0] }}
         </div>
