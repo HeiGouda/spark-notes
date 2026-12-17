@@ -10,6 +10,7 @@ import "./styles/app.css";
 import "./styles/editor.css";
 import "./styles/diagram.css";
 import "./styles/sheetbar.css";
+import "./styles/pine.css";
 import App from "./App.vue";
 import { applyTheme, loadSettings, useSettingsStore } from "./stores/settings";
 import { useVaultStore } from "./stores/vault";

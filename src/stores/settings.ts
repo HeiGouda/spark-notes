@@ -40,7 +40,7 @@ export type EditorWidthMode = "fixed" | "fill";
 /** 正文字号。标题按这个字号的比例一起变大 */
 export const EDITOR_FONT_MIN = 10;
 export const EDITOR_FONT_MAX = 32;
-export const EDITOR_FONT_DEFAULT = 15;
+export const EDITOR_FONT_DEFAULT = 16;
 
 /** 设置里的界面缩放档位。放大 / 缩小沿这些档切换 */
 export const ZOOM_STOPS = [80, 90, 100, 110, 125, 150] as const;
@@ -126,7 +126,7 @@ const DEFAULTS: AppSettings = {
   restoreTabs: true,
   zoom: 100,
   editorFontSize: EDITOR_FONT_DEFAULT,
-  editorLineHeight: 1.78,
+  editorLineHeight: 1.88,
   editorMaxWidth: 780,
   editorWidthMode: "fixed",
   wheelFontSize: true,
@@ -230,7 +230,7 @@ export const useSettingsStore = defineStore("settings", () => {
     restoreTabs.value = s.restoreTabs !== false;
     zoom.value = clampNum(s.zoom, 80, 160, 100);
     editorFontSize.value = clampNum(s.editorFontSize, EDITOR_FONT_MIN, EDITOR_FONT_MAX, EDITOR_FONT_DEFAULT);
-    editorLineHeight.value = clampNum(s.editorLineHeight, 1.4, 2.2, 1.78);
+    editorLineHeight.value = clampNum(s.editorLineHeight, 1.4, 2.2, 1.88);
     editorMaxWidth.value = clampNum(s.editorMaxWidth, 560, 1200, 780);
     editorWidthMode.value = s.editorWidthMode === "fill" ? "fill" : "fixed";
     wheelFontSize.value = s.wheelFontSize !== false;
@@ -441,7 +441,7 @@ export const useSettingsStore = defineStore("settings", () => {
 
   function patchEditor(patch: Partial<Pick<AppSettings, "editorFontSize" | "editorLineHeight" | "editorMaxWidth" | "editorWidthMode" | "wheelFontSize" | "codeLineNumbers" | "spellcheck" | "editorFont">>) {
     if (patch.editorFontSize !== undefined) editorFontSize.value = clampNum(patch.editorFontSize, EDITOR_FONT_MIN, EDITOR_FONT_MAX, EDITOR_FONT_DEFAULT);
-    if (patch.editorLineHeight !== undefined) editorLineHeight.value = clampNum(patch.editorLineHeight, 1.4, 2.2, 1.78);
+    if (patch.editorLineHeight !== undefined) editorLineHeight.value = clampNum(patch.editorLineHeight, 1.4, 2.2, 1.88);
     if (patch.editorMaxWidth !== undefined) editorMaxWidth.value = clampNum(patch.editorMaxWidth, 560, 1200, 780);
     if (patch.editorWidthMode !== undefined) editorWidthMode.value = patch.editorWidthMode;
     if (patch.wheelFontSize !== undefined) wheelFontSize.value = patch.wheelFontSize;

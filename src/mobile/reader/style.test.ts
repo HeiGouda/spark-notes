@@ -7,7 +7,7 @@ describe("电子书排版样式", () => {
 
   it("行距、字体压过书自带的样式，底色写在 html 和 body 上", () => {
     const css = readerCss(base);
-    expect(css).toContain("html, body { background: #1b1c1e !important; color: #e4e4e4 !important; }");
+    expect(css).toContain("html, body { background: #1e3028 !important; color: #e2ede7 !important; }");
     expect(css).toContain("font-size: 20px !important");
     expect(css).toContain("h1 { font-size: 1.5em !important; }");
     expect(css).toMatch(/p, div[^{]*\{ line-height: 2\.2 !important/);

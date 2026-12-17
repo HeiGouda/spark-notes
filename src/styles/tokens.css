@@ -1,14 +1,14 @@
-/* 与 prototype/index.html 的 .theme-a 及 .paper / .green / .night / .black 保持一致 */
+/* 默认浅色使用白底与石墨黑，阅读器与笔记柜沿用这组色值。 */
 :root {
-  --chrome: #F3F4F7; --sidebar: #F3F4F7; --paper: #FFFFFF;
-  --ink: #1E2330; --ink-2: #454C5C; --muted: #7A8191;
-  --line: #E1E4EA; --line-strong: #CDD2DB; --hover: rgba(30, 35, 48, .06);
-  --accent: #3446A8; --accent-soft: #E9ECF9; --hl: #FFF0A3;
+  --chrome: #ffffff; --sidebar: #fafafb; --paper: #ffffff;
+  --ink: #212226; --ink-2: #34363b; --muted: #686b74;
+  --line: #e8e9ed; --line-strong: #dadce2; --hover: #f2f3f5;
+  --accent: #25272a; --action: #242528; --accent-soft: #e8e9ec; --hl: #ffe9a3;
   --code-bg: #F6F7FA; --code-line: #E6E9EF;
   --tk-k: #3446A8; --tk-s: #2F7D4F; --tk-f: #8E47AE; --tk-c: #8D94A3; --tk-t: #B35C1E;
-  --ok: #3E9B6A; --danger: #C42B1C; --danger-strong: #C42B1C;
+  --ok: #44464d; --danger: #C42B1C; --danger-strong: #C42B1C;
   /* 正文元素：每类元素在各主题里固定一个色系，只调深浅 */
-  --md-code: #C2255C; --md-quote: #2B7BD6; --md-task: #2F9E5B; --md-link: #0E8A96; --md-tag: #7C4DCC;
+  --md-code: #C2255C; --md-quote: var(--accent); --md-task: var(--action); --md-link: var(--accent); --md-tag: var(--accent);
   --md-mix: 10%; --md-mix-block: 6%; --md-task-on: #FFFFFF;
   --f-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   --f-body: "Segoe UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
@@ -21,6 +21,7 @@
 
 /* 其余主题只替换配色，布局、字体、尺寸沿用浅色 */
 /* 纸张：米黄底 + 赭红强调 */
+:root:is(.paper, .green, .black) { --action: var(--accent) }
 :root.paper {
   --chrome: #ECE4D4; --sidebar: #ECE4D4; --paper: #F6F0E4;
   --ink: #2E2A24; --ink-2: #554D42; --muted: #8A8072;
@@ -46,16 +47,16 @@
   --md-mix-block: 9%;
 }
 
-/* 夜读：深蓝灰 + 琥珀强调 */
+/* 夜读 */
 :root.night {
-  --chrome: #15181E; --sidebar: #15181E; --paper: #1B1F27;
-  --ink: #D9DCE3; --ink-2: #B3B8C3; --muted: #767E8C;
-  --line: #262B35; --line-strong: #353B47; --hover: rgba(255, 255, 255, .05);
-  --accent: #D9A55B; --accent-soft: rgba(217, 165, 91, .13); --hl: rgba(217, 165, 91, .30);
-  --code-bg: #14171D; --code-line: #232833;
+  --chrome: #1e3028; --sidebar: #16251f; --paper: #1e3028;
+  --ink: #e2ede7; --ink-2: #d4e3de; --muted: #a9bbb2;
+  --line: #34483f; --line-strong: #456155; --hover: #223e32;
+  --accent: #96d6b5; --action: #428469; --accent-soft: #2a483c; --hl: #385742;
+  --code-bg: #16251f; --code-line: #34483f;
   --tk-k: #D9A55B; --tk-s: #9CC28F; --tk-f: #8FB4E6; --tk-c: #5F6775; --tk-t: #D98C7A;
   --ok: #6FBF8B; --danger: #E07A6B; --danger-strong: #C9503F;
-  --md-code: #E77FA3; --md-quote: #6FA8E8; --md-task: #6FBF8B; --md-link: #5BC0C9; --md-tag: #B394E8;
+  --md-code: #E77FA3; --md-quote: var(--accent); --md-task: var(--action); --md-link: var(--accent); --md-tag: var(--accent);
   --md-mix: 16%; --md-mix-block: 10%; --md-task-on: var(--paper);
   color-scheme: dark;
 }

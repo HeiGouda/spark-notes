@@ -1,23 +1,30 @@
 /* 正文与编辑器样式，对应 prototype/index.html 中 .doc / .codeblock 等规则 */
-.editor-pane { flex: 1; min-height: 0; display: flex; position: relative }
-.editor { flex: 1; overflow: auto; position: relative }
+.editor-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative }
+.editor-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.editor { flex: 1; min-height: 0; overflow: auto; position: relative }
 .to-top { position: absolute; z-index: 5; right: 22px; bottom: 18px; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--paper); color: var(--ink-2); box-shadow: 0 2px 10px rgba(0, 0, 0, .08); cursor: pointer }
 .to-top:hover { border-color: var(--accent); color: var(--accent) }
 .doc-size-hint { position: absolute; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font: 13px var(--f-ui); color: var(--ink); font-variant-numeric: tabular-nums; pointer-events: none }
 /* 自适应宽度时 --note-w 为 none，正文铺满编辑区 */
-.doc { position: relative; max-width: var(--note-w, var(--doc-w)); margin: 0 auto; padding: 44px 56px 20px; font-family: var(--doc-font, var(--f-body)); font-size: var(--doc-size, 15px); line-height: var(--doc-lh, 1.78); color: var(--ink) }
-/* 相对正文字号：15px 时与原先的 28px 相同，放大正文时标题一起变大 */
-.doc-title { font-family: var(--f-title); font-size: calc(var(--doc-size, 15px) * 28 / 15); font-weight: 600; line-height: 1.3; margin-bottom: 10px; letter-spacing: .01em; word-break: break-word; outline: none; border-radius: 3px }
+.doc, .editor-pane > .backlinks .bl-inner { width: calc(100% - 112px); max-width: var(--note-w, var(--doc-w)); margin: 0 auto }
+.doc { position: relative; padding: clamp(24px, 4vh, 35px) 0 22px; font-family: var(--doc-font, var(--f-body)); font-size: var(--doc-size, 15px); line-height: var(--doc-lh, 1.78); color: var(--ink-2) }
+.doc-header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px }
+.doc-title { flex: 1; min-width: 0; color: var(--ink); font-family: var(--f-title); font-size: 2.0625em; font-weight: 710; line-height: 1.45; overflow-wrap: anywhere; outline: none; border-radius: 3px }
 .doc-title:focus { box-shadow: 0 2px 0 var(--accent-soft) }
-.doc-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 30px; font-size: 12px; color: var(--muted) }
-.chip { padding: 1px 9px; border-radius: 3px; background: color-mix(in srgb, var(--md-tag) var(--md-mix), transparent); color: var(--md-tag); line-height: 20px }
-.doc-meta .date { margin-left: 6px }
-.doc-meta .date:first-child { margin-left: 0 }
+.doc-actions { flex: none; display: flex; gap: 5px; padding-top: 5px }
+.doc-actions .btn { width: 32px; height: 32px; color: var(--muted) }
+.doc-actions .btn:hover, .doc-actions .starred { color: var(--accent) }
+.doc-actions .ico { width: 20px; height: 20px }
+.doc-actions .starred .ico { fill: currentColor }
+.doc-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 21px; font-size: 13px; color: var(--muted) }
+.chip { padding: 1px 9px; border-radius: 6px; background: color-mix(in srgb, var(--md-tag) 8%, transparent); color: var(--md-tag); max-width: 100%; overflow-wrap: anywhere }
+.doc-meta .date { display: flex; align-items: center; gap: 7px; padding-right: 13px; border-right: 1px solid var(--line); margin-right: 6px; line-height: 16px; white-space: nowrap }
+.chip-name::before, button.chip::before { content: "# "; opacity: .77 }
 
 .pm { outline: none; min-height: 200px; white-space: pre-wrap; word-wrap: break-word }
-.pm h1, .pm h2, .pm h3, .pm h4, .pm h5, .pm h6 { position: relative; font-weight: 600; line-height: 1.5; margin: 30px 0 8px }
+.pm h1, .pm h2, .pm h3, .pm h4, .pm h5, .pm h6 { position: relative; font-weight: 680; color: var(--ink); line-height: 1.5; margin: 22px 0 10px }
 .pm h1 { font-size: calc(var(--doc-size, 15px) * 24 / 15) }
-.pm h2 { font-size: calc(var(--doc-size, 15px) * 19 / 15) }
+.pm h2 { font-size: calc(var(--doc-size, 15px) * 21 / 16) }
 .pm h3 { font-size: calc(var(--doc-size, 15px) * 17 / 15) }
 .pm h4, .pm h5, .pm h6 { font-size: var(--doc-size, 15px) }
 .pm h1::before, .pm h2::before, .pm h3::before, .pm h4::before, .pm h5::before, .pm h6::before { position: absolute; left: -30px; top: 50%; transform: translateY(-50%); font: 600 10px/1 var(--f-code); color: var(--muted); opacity: .75; pointer-events: none }
@@ -46,14 +53,14 @@
 .ai-pend-body { padding: 6px 12px 8px; font-family: var(--doc-font, var(--f-body)); font-size: var(--doc-size, 15px); line-height: var(--doc-lh, 1.78); color: var(--ink); white-space: pre-wrap }
 .ai-pend-foot { display: flex; align-items: center; gap: 6px; padding: 6px 10px 8px; border-top: 1px solid var(--line) }
 .ai-pend-foot .hint { margin-left: 6px }
-.pm strong { font-weight: 650 }
+.pm strong { font-weight: 660 }
 .pm mark { background: var(--hl); color: inherit; padding: 0 2px; border-radius: 2px }
 .pm a { color: var(--md-link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--md-link) 35%, transparent) }
 .pm :not(pre) > code { font-family: var(--f-code); font-size: .86em; color: var(--md-code); background: color-mix(in srgb, var(--md-code) var(--md-mix), transparent); padding: 1px 5px; border-radius: 4px }
 .pm blockquote { margin: 0 0 14px; padding: 6px 12px 6px 14px; border-left: 3px solid var(--md-quote); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--md-quote) var(--md-mix-block), transparent); color: var(--ink-2) }
 .pm blockquote > p:last-child { margin-bottom: 0 }
 .pm hr { border: 0; border-top: 1px solid var(--line-strong); margin: 20px 0 }
-.pm img { max-width: 100%; vertical-align: bottom }
+.pm img { max-width: 100%; vertical-align: bottom; border-radius: var(--r-code) }
 .pm .img-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; vertical-align: bottom }
 .pm .img-frame.is-selected { outline: 2px solid var(--accent); outline-offset: 2px }
 .pm .img-frame:not(.is-broken) img { cursor: zoom-in }
@@ -70,7 +77,7 @@
 .pm ul { list-style: disc }
 .pm ol { list-style: decimal }
 .pm li > p { margin: 0 }
-.pm li { padding: 1px 0 }
+.pm li { margin: 4px 0 }
 .pm li::marker { color: var(--accent) }
 
 /* 任务列表：与原型 .tasks / .cb 一致 */
@@ -154,7 +161,7 @@ span.chip { display: inline-flex; align-items: center; gap: 2px; padding-right: 
 .chip-name, .chip-x { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer }
 .chip-x { width: 14px; border-radius: 2px; line-height: 14px; opacity: .55 }
 .chip-x:hover { opacity: 1; background: color-mix(in srgb, var(--md-tag) 18%, transparent) }
-.tag-add { padding: 1px 8px; border: 1px dashed var(--line-strong); border-radius: 3px; background: none; color: var(--muted); font: inherit; line-height: 18px; cursor: pointer }
+.tag-add { display: grid; place-items: center; width: 25px; height: 25px; border: 1px dashed var(--line-strong); border-radius: 6px; background: none; color: var(--muted); font: inherit; line-height: 18px; cursor: pointer }
 .tag-add:hover { border-color: var(--accent); color: var(--accent) }
 .tag-input { width: 160px; height: 22px; padding: 0 6px; border: 1px solid var(--accent); border-radius: 3px; background: var(--paper); color: var(--ink); font: inherit; outline: none }
 .wiki-suggest { position: fixed; z-index: 60; width: 280px; max-height: 320px; overflow: auto }
@@ -167,14 +174,36 @@ span.chip { display: inline-flex; align-items: center; gap: 2px; padding-right: 
 .wiki-snip { font-size: 11.5px; line-height: 1.5; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all }
 .wiki-snip mark { background: var(--hl); color: var(--ink); border-radius: 2px; padding: 0 1px }
 
-/* 反向链接（设计稿 .backlinks） */
+/* 反向链接：笔记里固定在编辑区底部，不随正文滚动；宽度仍与正文对齐 */
 .backlinks { max-width: var(--note-w, var(--doc-w)); margin: 0 auto; padding: 8px 56px 56px }
+.editor-pane > .backlinks {
+  flex: none;
+  align-self: stretch;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  max-height: min(36%, 280px);
+  overflow: auto;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
 .bl-inner { border-top: 1px solid var(--line); padding-top: 14px }
+.editor-pane > .backlinks .bl-inner {
+  padding: 0;
+  border-top: 0;
+}
+@media (max-width: 960px) {
+  .doc, .editor-pane > .backlinks .bl-inner { width: calc(100% - 76px) }
+  .doc-title { font-size: 1.85em }
+}
+.editor-pane > .backlinks .bl-head { position: sticky; top: 0; z-index: 1; width: 100%; margin-bottom: 0; min-height: 35px; background: var(--paper) }
 .bl-head { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 8px; cursor: pointer; padding: 0 }
 .bl-count { font-weight: 500; padding: 0 6px; border-radius: 999px; background: var(--hover) }
 .bl-item { display: block; padding: 8px 10px; margin: 0 -10px; border-radius: var(--r-row); color: inherit; text-decoration: none }
 .bl-item:hover { background: var(--hover) }
-.bl-title { font-size: 13px; font-weight: 600; color: var(--ink-2) }
+.bl-head:hover { color: var(--accent) }
+.bl-title { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--ink-2) }
 .bl-snip { font-size: 12.5px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .bl-snip b { font-weight: 500; color: var(--accent) }
 .bl-empty { font-size: 12.5px; color: var(--muted); padding: 4px 0 }

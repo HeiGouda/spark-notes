@@ -312,12 +312,11 @@ async function addHit(hit: Hit) {
 </script>
 
 <template>
-  <div class="page">
-    <div class="top">
+  <div class="page shelf-page">
+    <div class="top main-top">
       <h1>书架</h1>
       <button class="btn sm" :style="shelf.vaultId ? '' : 'opacity:.4'" @click="openCloud"><Icon name="cloud" :size="16" />云端</button>
       <button class="ib" :class="{ on: shelfSearch.searchOpen }" title="搜索" @click="toggleSearch"><Icon name="search" /></button>
-      <button class="ib" title="排序" @click="sorting = true"><Icon name="sort" /></button>
       <button class="ib" title="导入" :disabled="busy" @click="importBooks"><Icon name="plus" /></button>
     </div>
     <div v-if="shelfSearch.searchOpen" class="search-box">
@@ -332,7 +331,24 @@ async function addHit(hit: Hit) {
         <p>书架是空的</p>
         <p class="sub">点右上角“＋”导入电子书，或从云端下载</p>
       </div>
-      <div v-else class="shelf-grid">
+      <template v-else>
+      <button v-if="shelf.resume && !shelfSearch.searchOpen" class="resume-book" @click.stop="openBook(shelf.resume.book)">
+        <span class="cover" :class="{ img: shelf.covers[shelf.resume.book.id] }" :style="coverStyle(shelf.resume.book.name, shelf.resume.book.id)">
+          <img v-if="shelf.covers[shelf.resume.book.id]" :src="shelf.covers[shelf.resume.book.id]" alt="" @error="shelf.resume && (shelf.covers[shelf.resume.book.id] = '')" />
+          <span v-else class="ct">{{ bookStem(shelf.resume.book.name) }}</span>
+        </span>
+        <span class="resume-info">
+          <b>{{ bookStem(shelf.resume.book.name) }}</b>
+          <span v-if="shelf.resume.chapter" class="chapter">{{ shelf.resume.chapter }}</span>
+          <span class="resume-progress"><i><i :style="{ width: shelf.resume.percent + '%' }"></i></i>{{ shelf.resume.percent }}%</span>
+          <span class="resume-action">继续阅读 <Icon name="arrow" :size="17" /></span>
+        </span>
+      </button>
+      <div class="section-head">
+        <h2>全部书籍</h2>
+        <button title="排序" @click.stop="sorting = true">{{ SORTS.find(([key]) => key === shelf.sort)?.[1] }} <Icon name="sort" :size="18" /></button>
+      </div>
+      <div class="shelf-grid">
         <div v-for="(d, rel) in shelf.downloads" :key="'dl-' + rel" class="shelf-book downloading">
           <span class="cover" :style="coverStyle(d.name)"><span class="ct">{{ bookStem(d.name) }}</span><span class="pb dl"><i :style="{ width: d.percent + '%' }"></i></span></span>
           <span class="t">{{ bookStem(d.name) }}</span>
@@ -353,6 +369,7 @@ async function addHit(hit: Hit) {
           <span class="p"><template v-if="sourceLibrary.jobs[b.id]?.running">下载中 {{ sourcePercent(b.id) }}%</template><template v-else>{{ progressLabel(shelf.progress[b.id]) }}<template v-if="b.name.toLowerCase().endsWith('.txt')"> · TXT</template></template></span>
         </button>
       </div>
+      </template>
     </div>
 
     <div v-if="shelfSearch.phase !== 'idle'" class="shelf-results">

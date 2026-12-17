@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from "vue";
+import IconSprite from "../components/IconSprite.vue";
 import Icon from "./Icon.vue";
 import { useMobile } from "./store";
 import { useMobileAi } from "./ai";
@@ -45,9 +46,9 @@ const bookSources = useBookSources();
 const ready = ref(false);
 const startError = ref("");
 
-const TABS: [Tab, string, "folder" | "book" | "spark" | "me"][] = [
+const TABS: [Tab, string, "folder" | "shelf" | "spark" | "me"][] = [
   ["files", "文件", "folder"],
-  ["shelf", "书架", "book"],
+  ["shelf", "书架", "shelf"],
   ["assistant", "助手", "spark"],
   ["me", "我的", "me"],
 ];
@@ -84,6 +85,7 @@ watch(
 </script>
 
 <template>
+  <IconSprite />
   <div class="m-app">
     <div v-if="startError" class="m-empty">Spark 启动失败：{{ startError }}</div>
     <template v-else-if="ready">
@@ -131,9 +133,9 @@ watch(
           :author="page.author"
         />
       </main>
-      <nav v-if="activeTab" class="m-tabs">
-        <button v-for="[key, label, icon] in TABS" :key="key" :class="{ on: activeTab === key }" @click="tab(key)">
-          <Icon :name="icon" />{{ label }}
+      <nav v-if="activeTab" class="m-tabs" aria-label="主导航">
+        <button v-for="[key, label, icon] in TABS" :key="key" :class="{ on: activeTab === key }" :aria-current="activeTab === key ? 'page' : undefined" @click="tab(key)">
+          <span><Icon :name="icon" :size="24" /></span>{{ label }}
         </button>
       </nav>
       <div v-if="currentOverlay && ['libs', 'bulk', 'del'].includes(currentOverlay.t)" class="m-ovl">

@@ -181,7 +181,10 @@ export function imageView(host: AttachmentHost) {
         wrap.classList.toggle("is-broken", broken);
         fallback.textContent = broken ? imageFailReason(String(node.attrs.src ?? "")) : "";
       };
-      img.addEventListener("load", () => markBroken(false));
+      img.addEventListener("load", () => {
+        markBroken(false);
+        img.classList.toggle("panorama", img.naturalWidth >= 750 && img.naturalWidth >= img.naturalHeight * 2.4);
+      });
       img.addEventListener("error", () => {
         markBroken(true);
         console.warn("图片加载失败", node.attrs.src, img.src);

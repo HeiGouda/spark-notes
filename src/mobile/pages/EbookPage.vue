@@ -10,7 +10,8 @@ import { blocksFrom, findInPlain, isImageSvg, locateAnchor, offsetOfAnchor, plai
 import { horizontalPunct } from "../reader/punct";
 import { styleResolver, type StyleOf } from "../reader/cssHints";
 import { selectionFits, type SelBox } from "../reader/selection";
-import { LEADING, READER_THEMES, isReaderFont, readerCss, tocDepth, type ReaderFont, type ReaderTheme } from "../reader/style";
+import { LEADING, isReaderFont, readerChromeVars, readerCss, tocDepth, type ReaderFont, type ReaderTheme } from "../reader/style";
+import { BOOK_THEMES as READER_THEMES } from "../reader/palette";
 import serifFont from "../fonts/NotoSerifSC-Regular-gb2312.woff2?url";
 import kaiFont from "../fonts/LXGWWenKai-Regular-gb2312.woff2?url";
 import { scrollItemToCenter } from "../../lib/deskShelf";
@@ -119,16 +120,7 @@ const scrolled = computed(() => flow.value === "上下滚动" && !pdfMode.value)
 const themeVars = computed(() => {
   const p = palette.value;
   return {
-    "--paper": p.bg,
-    "--ink": p.fg,
-    "--ink-2": p.fg2,
-    "--muted": p.muted,
-    "--line": p.line,
-    "--line-strong": p.lineStrong,
-    "--chrome": p.chrome,
-    "--hover": p.hover,
-    "--accent": p.accent,
-    "--accent-soft": p.accentSoft,
+    ...readerChromeVars(p),
     background: p.bg,
     color: p.fg,
   } as Record<string, string>;
@@ -2118,6 +2110,7 @@ function scheduleSave(point: ReadPoint) {
 
 async function flush() {
   clearTimeout(saveTimer);
+  if (ready.value && !error.value && pending) shelf.rememberReading(props.id, chapter.value, pending.fraction);
   if (pending) await mobileApi.shelfSavePoint(props.id, pending).catch(() => {});
   if (shelf.vaultId) await mobileApi.shelfPushPoint(shelf.vaultId, shelf.remoteDir, props.id).catch((e) => toast(e instanceof Error ? e.message : String(e)));
 }
@@ -3629,18 +3622,20 @@ function dateLabel(iso: string) {
         <button class="ib" :class="{ on: marked }" :title="marked ? '去掉书签' : '加书签'" @click="onBookmark">
           <Icon name="bookmark" :style="{ fill: marked ? 'currentColor' : 'none' }" />
         </button>
-        <button class="ib" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>
+        <button class="ib ask" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>
         <button v-if="sourceLinked" class="ib" :class="{ on: sourceJob?.running }" title="下载" @click="sheet = 'download'"><Icon name="down" /></button>
       </div>
     </Transition>
 
     <Transition name="ebook-bottom">
       <div v-if="chrome" class="ebook-bottom">
+        <div class="reading-location"><span>{{ shownChapter }}</span><span>{{ shownPercent }}%</span></div>
         <div class="ebook-slider">
           <button @click="stepChapter(-1)">上一章</button>
           <span class="track">
             <input
               type="range"
+              aria-label="全书阅读进度"
               min="0"
               max="100"
               :value="dragging ?? Math.round(fraction * 100)"
@@ -3783,7 +3778,10 @@ function dateLabel(iso: string) {
           </div>
         </template>
         <template v-else-if="sheet === 'settings'">
-          <h2>阅读设置</h2>
+          <div class="sheet-head">
+            <h2>阅读设置</h2>
+            <button class="ib" aria-label="关闭阅读设置" @click="sheet = ''"><Icon name="x" :size="19" /></button>
+          </div>
           <div class="seglabel">字号</div>
           <div class="seg"><button @click="size = Math.max(12, size - 1)">A−</button><button class="on">{{ size }}</button><button @click="size = Math.min(32, size + 1)">A＋</button></div>
           <div class="seglabel">行距</div>
@@ -3791,8 +3789,11 @@ function dateLabel(iso: string) {
           <div class="seglabel">页边距</div>
           <div class="seg"><button v-for="n in (['窄', '标准', '宽'] as const)" :key="n" :class="{ on: margin === n }" @click="margin = n">{{ n }}</button></div>
           <div class="seglabel">主题</div>
-          <div class="seg theme-seg">
-            <button v-for="(p, n) in READER_THEMES" :key="n" :class="{ on: theme === n }" :style="{ background: p.bg, color: p.fg }" @click="theme = n">{{ n }}</button>
+          <div class="theme-picker">
+            <button v-for="(p, n) in READER_THEMES" :key="n" :aria-pressed="theme === n" @click="theme = n">
+              <span :style="{ background: p.bg, color: p.accent }"><Icon v-if="theme === n" name="check" :size="20" /></span>
+              {{ n }}
+            </button>
           </div>
           <template v-if="!pdfBook">
             <div class="seglabel">翻页方式</div>
@@ -3806,6 +3807,7 @@ function dateLabel(iso: string) {
             <div class="seg"><button v-for="n in (['书籍自带', '宋体', '楷体'] as const)" :key="n" :class="{ on: font === n }" @click="font = n">{{ n }}</button></div>
           </template>
           <p v-if="pdfBook" class="ghint">PDF 按原样显示，左右滑动或点两侧翻页。双指捏合或双击可以放大，放大后单指拖动查看。字号、行距和页边距对它不起作用。</p>
+          <div class="sheet-done"><button class="btn pri block" @click="sheet = ''">完成</button></div>
         </template>
         <template v-else-if="sheet === 'download'">
           <h2>下载</h2>

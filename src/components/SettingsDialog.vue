@@ -29,6 +29,7 @@ const git = useGitStore();
 const webdav = useWebdavStore();
 const vault = useVaultStore();
 
+const sectionIcons = { general: "gear", hidden: "eye", look: "paint", editor: "nib", sync: "cloud", retain: "clock", keys: "key", ai: "sparkle" };
 const SECTIONS = [
   ["general", "通用"],
   ["hidden", "已隐藏"],
@@ -37,7 +38,7 @@ const SECTIONS = [
   ["sync", "同步"],
   ["retain", "历史与回收站"],
   ["keys", "快捷键"],
-  ["ai", "AI"],
+  ["ai", "AI 模型"],
 ] as const;
 
 function hiddenIcon(path: string): string {
@@ -250,15 +251,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <div v-if="ui.settingsOpen" class="mask" @mousedown.self="close()">
     <div class="pop settings" role="dialog" aria-label="设置">
-      <div class="keys-head">
-        <h3>设置</h3>
-        <button class="btn" type="button" title="关闭 (Esc)" @click="close()"><Icon name="close" sm /></button>
-      </div>
       <div class="settings-body">
         <nav class="settings-nav">
-          <button v-for="[id, label] in SECTIONS" :key="id" type="button" class="settings-tab" :class="{ on: ui.settingsSection === id }" @click="ui.settingsSection = id">{{ label }}</button>
+          <h2>设置</h2>
+          <button v-for="[id, label] in SECTIONS" :key="id" type="button" class="settings-tab" :class="{ on: ui.settingsSection === id }" @click="ui.settingsSection = id"><Icon :name="sectionIcons[id]" />{{ label }}</button>
         </nav>
         <div class="settings-main">
+          <header class="setting-title"><h2>{{ SECTIONS.find(([id]) => id === ui.settingsSection)?.[1] }}</h2>
+            <button class="btn" type="button" title="关闭 (Esc)" @click="close()"><Icon name="close" /></button>
+          </header>
           <div v-if="ui.settingsSection === 'general'" class="git-body">
             <label class="git-check"><input type="checkbox" :checked="settings.openLastVault" @change="settings.setOpenLastVault(($event.target as HTMLInputElement).checked)" />启动时打开上次的笔记库</label>
             <label class="git-check"><input type="checkbox" :checked="settings.restoreTabs" @change="settings.setRestoreTabs(($event.target as HTMLInputElement).checked)" />恢复上次打开的标签页</label>
@@ -287,26 +288,32 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
               </ul>
             </div>
           </div>
-          <div v-else-if="ui.settingsSection === 'look'" class="git-body">
+          <div v-else-if="ui.settingsSection === 'look'" class="git-body look-body">
             <div class="git-sec">主题</div>
-            <template v-for="(t, i) in THEMES" :key="t.id">
-              <div v-if="t.dark && !THEMES[i - 1].dark" class="theme-sep" />
-              <label class="git-check"><input type="radio" name="theme" :checked="settings.theme === t.id" @change="settings.setTheme(t.id)" /><span class="sw" :class="`sw-${t.id}`" />{{ t.name }}</label>
-            </template>
-            <p class="git-hint">标题栏的月亮 / 太阳按钮在上次使用的浅色主题和深色主题之间切换。</p>
-            <div class="git-sec">界面</div>
-            <label class="git-check"><input type="checkbox" :checked="settings.sidebarVisible" @change="settings.toggleSidebar()" />显示侧栏</label>
-            <label class="git-check"><input type="checkbox" :checked="settings.toolbarVisible" @change="settings.toggleToolbar()" />显示格式工具栏</label>
-            <label class="git-check"><input type="checkbox" :checked="settings.statusbarVisible" @change="settings.toggleStatusbar()" />显示状态栏</label>
-            <div class="git-row">一键隐藏的背景透明度
-              <input class="git-range" type="range" min="0" max="100" :value="settings.hideTransparency" @input="settings.setHideTransparency(Number(($event.target as HTMLInputElement).value))" />
-              {{ settings.hideTransparency }}%
+            <div class="theme-cards">
+              <label v-for="t in THEMES" :key="t.id">
+                <input type="radio" name="theme" :checked="settings.theme === t.id" @change="settings.setTheme(t.id)" />
+                <span class="sw" :class="`sw-${t.id}`" />{{ t.id === 'light' ? '石墨黑' : t.name }}
+              </label>
             </div>
-            <p class="git-hint">0% 为不透明，100% 为完全透明。只在一键隐藏后让背景变淡，文字保持清晰。这时窗口没有阴影，也可以缩到任意大小。</p>
-            <div class="git-row">界面缩放
-              <select class="set-select" :value="settings.zoom" @change="settings.setZoom(Number(($event.target as HTMLSelectElement).value))">
-                <option v-for="n in ZOOM_STOPS" :key="n" :value="n">{{ n }}%</option>
-              </select>
+            <div class="git-sec">工作区</div>
+            <div class="pref-group">
+              <label class="git-check"><input type="checkbox" :checked="settings.sidebarVisible" @change="settings.toggleSidebar()" />显示侧栏</label>
+              <label class="git-check"><input type="checkbox" :checked="settings.toolbarVisible" @change="settings.toggleToolbar()" />显示格式工具栏</label>
+              <label class="git-check"><input type="checkbox" :checked="settings.statusbarVisible" @change="settings.toggleStatusbar()" />显示状态栏</label>
+              <div class="git-row">界面缩放
+                <select class="set-select" :value="settings.zoom" @change="settings.setZoom(Number(($event.target as HTMLSelectElement).value))">
+                  <option v-for="n in ZOOM_STOPS" :key="n" :value="n">{{ n }}%</option>
+                </select>
+              </div>
+            </div>
+            <div class="git-sec">一键隐藏</div>
+            <div class="pref-group">
+              <div class="git-row">背景透明度
+                <input class="git-range" type="range" min="0" max="100" :value="settings.hideTransparency" @input="settings.setHideTransparency(Number(($event.target as HTMLInputElement).value))" />
+                {{ settings.hideTransparency }}%
+              </div>
+              <p class="git-hint">0% 为不透明，100% 为完全透明。只在一键隐藏后让背景变淡，文字保持清晰。这时窗口没有阴影，也可以缩到任意大小。</p>
             </div>
           </div>
           <div v-else-if="ui.settingsSection === 'editor'" class="git-body">
@@ -436,6 +443,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             </div>
             <p v-if="aiError" class="git-error">{{ aiError }}</p>
           </div>
+          <footer v-if="['general', 'look', 'editor'].includes(ui.settingsSection)" class="settings-footer">
+            更改会自动保存<button class="btn-primary" @click="close()">完成</button>
+          </footer>
         </div>
       </div>
     </div>

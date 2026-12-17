@@ -116,6 +116,17 @@ function onEditorMenu(e: MouseEvent) {
 /* ---------- 附件 ---------- */
 const vault = useVaultStore();
 
+function noteActions(e: MouseEvent) {
+  ctxMenu.show(e, [
+    { kind: "item", label: "立即保存", command: "file.save" },
+    { kind: "item", label: "历史版本", command: "file.history" },
+    { kind: "sep" },
+    { kind: "item", label: "查找", command: "edit.find" },
+    { kind: "item", label: "替换", command: "edit.replace" },
+    { kind: "item", label: "正文自适应宽度", command: "view.toggleDocWidth", checked: () => settings.editorWidthMode === "fill" },
+  ]);
+}
+
 /** 解析 `a/./b/../c` 这类相对路径 */
 function normalizeRel(path: string): string {
   const out: string[] = [];
@@ -554,45 +565,53 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="editor-pane">
-    <div ref="scroller" class="editor" @scroll.passive="onScroll" @wheel="onWheel">
-      <article class="doc">
-        <h1
-          ref="titleEl"
-          class="doc-title"
-          contenteditable="plaintext-only"
-          spellcheck="false"
-          title="修改标题即重命名笔记"
-          @keydown="onTitleKey"
-          @blur="commitTitle"
-          @paste="onTitlePaste"
-        >{{ tab.name }}</h1>
-        <div class="doc-meta">
-          <span v-for="t in tab.tags" :key="`fm:${t}`" class="chip">
-            <button class="chip-name" type="button" :title="`搜索带有 #${t} 的笔记`" @click="ui.search(`#${t}`)">{{ t }}</button>
-            <button class="chip-x" type="button" :title="`移除标签“${t}”`" @click="removeTag(t)">×</button>
-          </span>
-          <button v-for="t in bodyTags" :key="`body:${t}`" class="chip" type="button" :title="`搜索带有 #${t} 的笔记\n这个标签写在正文里，在正文中修改或删除`" @click="ui.search(`#${t}`)">{{ t }}</button>
-          <input
-            v-if="addingTag"
-            ref="tagInput"
-            v-model="tagDraft"
-            class="tag-input"
-            :list="tagListId"
-            placeholder="输入标签，回车添加"
-            spellcheck="false"
-            @keydown.enter.prevent="commitTag()"
-            @keydown.esc.prevent.stop="cancelTag()"
-            @blur="commitTag()"
-          />
-          <button v-else class="tag-add" type="button" title="添加标签（多个用空格分隔）" @click="startTag()">+ 标签</button>
-          <datalist :id="tagListId"><option v-for="t in knownTags" :key="t" :value="t" /></datalist>
-          <span v-if="tab.created" class="date">创建于 {{ tab.created }}</span>
-        </div>
-        <div ref="host" @contextmenu="onEditorMenu" />
-      </article>
-      <BacklinksPanel :path="tab.path" />
+    <div class="editor-stage">
+      <div ref="scroller" class="editor" @scroll.passive="onScroll" @wheel="onWheel">
+        <article class="doc">
+          <div class="doc-header">
+            <h1
+              ref="titleEl"
+              class="doc-title"
+              contenteditable="plaintext-only"
+              spellcheck="false"
+              title="修改标题即重命名笔记"
+              @keydown="onTitleKey"
+              @blur="commitTitle"
+              @paste="onTitlePaste"
+            >{{ tab.name }}</h1>
+            <div v-if="!ui.chromeHidden" class="doc-actions">
+              <button class="btn" :class="{ starred: vault.favorites.has(tab.path) }" :aria-pressed="vault.favorites.has(tab.path)" :title="vault.favorites.has(tab.path) ? '取消收藏' : '收藏笔记'" :disabled="!!tab.draft" @click="vault.toggleFavorite(tab.path)"><Icon name="star" /></button>
+              <button class="btn" title="笔记操作" @click="noteActions"><Icon name="dotmenu" /></button>
+            </div>
+          </div>
+          <div class="doc-meta">
+            <span v-if="tab.created" class="date" title="创建日期"><Icon name="cal" sm />{{ tab.created }}</span>
+            <span v-for="t in tab.tags" :key="`fm:${t}`" class="chip">
+              <button class="chip-name" type="button" :title="`搜索带有 #${t} 的笔记`" @click="ui.search(`#${t}`)">{{ t }}</button>
+              <button class="chip-x" type="button" :title="`移除标签“${t}”`" @click="removeTag(t)">×</button>
+            </span>
+            <button v-for="t in bodyTags" :key="`body:${t}`" class="chip" type="button" :title="`搜索带有 #${t} 的笔记\n这个标签写在正文里，在正文中修改或删除`" @click="ui.search(`#${t}`)">{{ t }}</button>
+            <input
+              v-if="addingTag"
+              ref="tagInput"
+              v-model="tagDraft"
+              class="tag-input"
+              :list="tagListId"
+              placeholder="输入标签，回车添加"
+              spellcheck="false"
+              @keydown.enter.prevent="commitTag()"
+              @keydown.esc.prevent.stop="cancelTag()"
+              @blur="commitTag()"
+            />
+            <button v-else class="tag-add" type="button" title="添加标签（多个用空格分隔）" @click="startTag()" aria-label="添加标签"><Icon name="plus" sm /></button>
+            <datalist :id="tagListId"><option v-for="t in knownTags" :key="t" :value="t" /></datalist>
+          </div>
+          <div ref="host" @contextmenu="onEditorMenu" />
+        </article>
+      </div>
+      <div v-if="sizeHint" class="doc-size-hint">字号 {{ settings.editorFontSize }}px</div>
+      <button v-if="showTop" class="to-top" type="button" title="回到顶部" @click="toTop"><Icon name="up" /></button>
     </div>
-    <div v-if="sizeHint" class="doc-size-hint">字号 {{ settings.editorFontSize }}px</div>
-    <button v-if="showTop" class="to-top" type="button" title="回到顶部" @click="toTop"><Icon name="up" /></button>
+    <BacklinksPanel v-show="!ui.chromeHidden" :path="tab.path" />
   </div>
 </template>

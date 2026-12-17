@@ -44,7 +44,7 @@ sudo DOMAIN=example.com WEBDAV_USER=账号 WEBDAV_PASSWORD=密码 ./deploy/webda
 
 旧版密码在 `/etc/apache2/webdav.passwd`。重新运行安装脚本时，如果新位置还没有密码文件，会把旧文件挪过去。再运行时，`WEBDAV_USER` 对应的密码会被改成这次填的密码；其他账号保留。
 
-只更新笔记柜程序、不改密码时，把 `deploy/webdav/notes-cabinet.py` 拷到 `/opt/notes-cabinet/server.py`，去掉 Windows 换行后执行 `sudo systemctl restart notes-cabinet`。
+只更新笔记柜程序、不改密码时，把 `deploy/webdav/notes-cabinet.py` 拷到 `/opt/notes-cabinet/server.py`，将同目录的 pine-lake.png 拷到 /opt/notes-cabinet/pine-lake.png，去掉 Windows 换行后执行 `sudo systemctl restart notes-cabinet`。
 
 ## 在电脑上同步
 
@@ -93,6 +93,10 @@ sudo DOMAIN=example.com WEBDAV_USER=账号 WEBDAV_PASSWORD=密码 ./deploy/webda
 改了服务器上的密码之后，电脑和手机里已经保存的密码不会跟着变，要在每个库里重新填写。
 
 ## 笔记柜
+
+在当前文件夹按文件名搜索，或按 `Ctrl+K`（macOS 用 `Cmd+K`）聚焦搜索框。列表和网格可随时切换。网页上的临时排序不写回笔记库。
+
+点文件可在旁边预览，窄窗口会覆盖列表显示。Markdown 文件可以切换“预览”和“原文”，预览支持标题、列表、任务、引用、代码和同库相对路径图片等常用格式。遇到不支持的格式或内容被截断时，可以下载原文件查看。按 `Esc` 可退出全屏或关闭预览。
 
 登录后左侧是这些入口：
 

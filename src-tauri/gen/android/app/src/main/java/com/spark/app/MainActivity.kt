@@ -24,6 +24,15 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // 部分 WebView 的 CSS 安全区始终为 0。让同一个容器为网页和原生翻页层预留系统栏，
+    // 并向子视图传递剩余的 inset，避免新版 WebView 再次增加留白。
+    val content = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      insets.inset(bars.left, bars.top, bars.right, bars.bottom)
+    }
+    ViewCompat.requestApplyInsets(content)
     // 旧系统边到边经常报不出 IME inset。让窗口跟着键盘缩小，网页再用可视高度兜底
     @Suppress("DEPRECATION")
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

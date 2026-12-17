@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
+import { useUiStore } from "../stores/ui";
 import { FORMAT_ACTIONS, commandIdOf } from "../editor/formatActions";
 import { runCommand, shortcutOf, tipFor } from "../lib/commands";
 import { displayShortcut } from "../lib/shortcut";
@@ -33,15 +34,15 @@ const GROUPS: ButtonDef[][] = [
   [{ id: "undo", icon: "undo" }, { id: "redo", icon: "redo" }],
   [{ id: "heading" }],
   [
-    { id: "strong", glyph: { cls: "g", text: "B" }, mark: "strong" },
-    { id: "emphasis", glyph: { cls: "g-i", text: "I" }, mark: "emphasis" },
-    { id: "strike", glyph: { cls: "g g-s", text: "S" }, mark: "strike" },
-    { id: "highlight", glyph: { cls: "g g-h", text: "H" }, mark: "highlight" },
+    { id: "strong", icon: "bold", mark: "strong" },
+    { id: "emphasis", icon: "italic", mark: "emphasis" },
+    { id: "strike", icon: "strike", mark: "strike" },
+    { id: "highlight", icon: "high", mark: "highlight" },
     { id: "inlineCode", icon: "code", mark: "code" },
     { id: "clear", icon: "clear" },
   ],
-  [{ id: "bulletList", icon: "ul" }, { id: "orderedList", icon: "ol" }, { id: "taskList", icon: "task" }, { id: "indent", icon: "indent" }, { id: "outdent", icon: "outdent" }],
-  [{ id: "quote", icon: "quote" }, { id: "codeBlock", icon: "codeblock" }, { id: "hr", icon: "hr" }],
+  [{ id: "bulletList", icon: "ul" }, { id: "orderedList", icon: "ol" }, { id: "taskList", icon: "checklist" }, { id: "indent", icon: "indent" }, { id: "outdent", icon: "outdent" }, { id: "quote", icon: "quote" }],
+  [{ id: "codeBlock", icon: "codeblock" }, { id: "hr", icon: "hr" }],
   [
     { id: "link", icon: "link", mark: "link" },
     { id: "wikilink", glyph: { cls: "g-sm", text: "[[ ]]" }, wide: true },
@@ -56,12 +57,40 @@ const RIGHT_GROUPS: ButtonDef[][] = [
 ];
 
 const hidden = computed(() => new Set(settings.toolbarHidden));
+const ui = useUiStore();
+const bar = ref<HTMLElement | null>(null);
+const barWidth = ref(0);
+const moreOpen = ref(false);
+const moreHost = ref<HTMLElement | null>(null);
+const moreLeft = ref(0);
+
+function toggleMore(e: MouseEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  moreLeft.value = Math.max(4, rect.right * 100 / settings.zoom - 216);
+  moreOpen.value = !moreOpen.value;
+}
+let observer: ResizeObserver | undefined;
+
+// 以编辑区的实际宽度为准。常用操作优先展示，其余进入可滚动的更多菜单。
+const priority = ["strong", "emphasis", "undo", "redo", "bulletList", "link", "taskList", "strike", "quote", "orderedList", "image", "highlight", "table", "inlineCode"];
+const direct = computed(() => {
+  const buttons = priority.filter((id) => !hidden.value.has(id));
+  // 段落选择器、AI、更多、大纲以及组间隔；按钮连同间距预留 37px。
+  const reserve = (hidden.value.has("heading") ? 0 : 80) + (hidden.value.has("aiMenu") ? 0 : 108) + 175;
+  const count = Math.max(0, Math.floor((barWidth.value - reserve) / 37));
+  return new Set(buttons.slice(0, count));
+});
 const visibleGroups = computed(() =>
-  GROUPS.map((g) => g.filter((b) => !hidden.value.has(b.id))).filter((g) => g.length),
+  GROUPS.map((g) => g.filter((b) => b.id === "heading" ? !hidden.value.has(b.id) : direct.value.has(b.id))).filter((g) => g.length),
 );
-const visibleRight = computed(() =>
-  RIGHT_GROUPS.map((g) => g.filter((b) => !hidden.value.has(b.id))).filter((g) => g.length),
-);
+const overflow = computed(() => [...GROUPS, ...RIGHT_GROUPS].flat().filter(
+  (b) => b.id !== "heading" && b.id !== "aiMenu" && !hidden.value.has(b.id) && !direct.value.has(b.id),
+));
+
+function toggleOutline() {
+  ui.view = ui.view === "outline" && settings.sidebarVisible ? "files" : "outline";
+  if (!settings.sidebarVisible) settings.toggleSidebar();
+}
 
 function titleOf(id: string): string {
   if (id === "heading") return "段落级别";
@@ -79,11 +108,12 @@ const AI_ITEMS = [
   { id: "ai.summary", icon: "summary", label: "总结当前笔记" },
   { id: "ai.structure", icon: "structure", label: "AI 整理结构" },
 ];
-/** 工具栏会裁掉超出的内容，菜单按按钮位置固定定位 */
+/** 跟随应用缩放，菜单按按钮位置固定定位。 */
 const aiMenuStyle = ref<Record<string, string>>({});
 function toggleAi(e: MouseEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  aiMenuStyle.value = { position: "fixed", top: `${r.bottom + 6}px`, right: `${Math.max(window.innerWidth - r.right, 4)}px` };
+  const scale = 100 / settings.zoom;
+  aiMenuStyle.value = { position: "fixed", top: `${r.bottom * scale + 6}px`, right: `${Math.max((window.innerWidth - r.right) * scale, 4)}px` };
   aiOpen.value = !aiOpen.value;
 }
 function runAi(id: string) {
@@ -115,15 +145,17 @@ const ALL = [...GROUPS.flat(), ...RIGHT_GROUPS.flat()].map((b) => b.id);
 
 function onMenu(e: MouseEvent) {
   e.preventDefault();
-  menuAt.value = { x: Math.min(e.clientX, window.innerWidth - 310), y: e.clientY + 4 };
+  const scale = 100 / settings.zoom;
+  menuAt.value = { x: Math.min(e.clientX * scale, window.innerWidth * scale - 310), y: e.clientY * scale + 4 };
 }
 
 function toggleHeading(e: MouseEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const scale = 100 / settings.zoom;
   headingMenuStyle.value = {
     position: "fixed",
-    top: `${r.bottom + 4}px`,
-    left: `${Math.min(r.left, window.innerWidth - 200)}px`,
+    top: `${r.bottom * scale + 4}px`,
+    left: `${Math.min(r.left * scale, window.innerWidth * scale - 200)}px`,
     zIndex: "80",
     minWidth: "168px",
   };
@@ -132,6 +164,7 @@ function toggleHeading(e: MouseEvent) {
 
 function onDocDown(e: MouseEvent) {
   const t = e.target as Node;
+  if (!moreHost.value?.contains(t)) moreOpen.value = false;
   const inHeading = !!headingHost.value?.contains(t) || !!headingMenuEl.value?.contains(t);
   if (headingOpen.value && !inHeading) headingOpen.value = false;
   if (aiOpen.value && aiHost.value && !aiHost.value.contains(t)) aiOpen.value = false;
@@ -139,15 +172,24 @@ function onDocDown(e: MouseEvent) {
 }
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
+  moreOpen.value = false;
   menuAt.value = null;
   aiOpen.value = false;
   headingOpen.value = false;
 }
 onMounted(() => {
+  if (bar.value) {
+    observer = new ResizeObserver(([entry]) => {
+      barWidth.value = entry.contentRect.width;
+      moreOpen.value = false;
+    });
+    observer.observe(bar.value);
+  }
   document.addEventListener("mousedown", onDocDown, true);
   document.addEventListener("keydown", onKey, true);
 });
 onBeforeUnmount(() => {
+  observer?.disconnect();
   document.removeEventListener("mousedown", onDocDown, true);
   document.removeEventListener("keydown", onKey, true);
 });
@@ -155,7 +197,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- mousedown.prevent：点击工具按钮时不让编辑器失去焦点和选区 -->
-  <div class="toolbar" role="toolbar" aria-label="格式" @mousedown.prevent @contextmenu="onMenu">
+  <div ref="bar" class="toolbar note-toolbar" role="toolbar" aria-label="格式" @mousedown.prevent @contextmenu="onMenu">
     <template v-for="(group, gi) in visibleGroups" :key="gi">
       <span v-if="gi > 0" class="sep" />
       <template v-for="b in group" :key="b.id">
@@ -177,29 +219,33 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </template>
-    <span class="tb-spacer" />
-    <template v-for="(group, gi) in visibleRight" :key="`r${gi}`">
-      <span v-if="gi > 0" class="sep" />
-      <template v-for="b in group" :key="b.id">
-        <div v-if="b.id === 'aiMenu'" :ref="setAiHost" class="ai-menu-wrap">
-          <button class="btn btn-ai" :class="{ 'is-active': aiOpen }" title="AI" :disabled="!editorStore.editor" @click="toggleAi">
-            <span class="ai-t">AI</span><Icon name="down" sm />
-          </button>
-          <div v-if="aiOpen" class="menu ai-menu" :style="aiMenuStyle" role="menu">
-            <button v-for="item in AI_ITEMS" :key="item.id" class="menu-item" role="menuitem" :title="tipFor(item.label, item.id)" @click="runAi(item.id)">
-              <span class="mark"><Icon :name="item.icon" sm /></span>
-              <span class="label">{{ item.label }}</span>
-              <span class="hint">{{ displayShortcut(shortcutOf(item.id)) }}</span>
-            </button>
-          </div>
-        </div>
-        <button v-else class="btn" :title="tip(b.id)" :disabled="!editorStore.editor" @click="exec(b.id)">
-          <Icon :name="b.icon!" />
+    <div v-if="overflow.length" ref="moreHost" class="more-tools">
+      <button class="btn" title="更多格式" :aria-expanded="moreOpen" :disabled="!editorStore.editor" @click="toggleMore"><Icon name="dotmenu" /></button>
+      <div v-if="moreOpen" class="menu overflow-menu" role="menu" :style="{ left: `${moreLeft}px` }">
+        <button v-for="b in overflow" :key="b.id" class="menu-item" role="menuitem" @click="moreOpen = false; exec(b.id)">
+          <span class="mark"><Icon v-if="b.icon" :name="b.icon" sm /><span v-else>{{ b.glyph?.text }}</span></span>
+          <span class="label">{{ titleOf(b.id) }}</span>
+          <span class="hint">{{ displayShortcut(shortcutOf(commandIdOf(b.id))) }}</span>
         </button>
-      </template>
-    </template>
+      </div>
+    </div>
+    <span class="tb-spacer" />
+    <div v-if="!hidden.has('aiMenu')" :ref="setAiHost" class="ai-menu-wrap">
+      <button class="btn btn-ai" :class="{ 'is-active': aiOpen }" title="AI 助手" :disabled="!editorStore.editor" @click="toggleAi">
+        <Icon name="sparkle" /><span class="ai-t">AI 助手</span><Icon name="down" sm />
+      </button>
+      <div v-if="aiOpen" class="menu ai-menu" :style="aiMenuStyle" role="menu">
+        <button v-for="item in AI_ITEMS" :key="item.id" class="menu-item" role="menuitem" @click="runAi(item.id)">
+          <span class="mark"><Icon :name="item.icon" sm /></span>
+          <span class="label">{{ item.label }}</span>
+          <span class="hint">{{ displayShortcut(shortcutOf(item.id)) }}</span>
+        </button>
+      </div>
+    </div>
+    <span class="sep" />
+    <button class="btn" :class="{ 'is-active': settings.sidebarVisible && ui.view === 'outline' }" title="笔记大纲" :disabled="!editorStore.editor" @click="toggleOutline"><Icon name="outline2" /></button>
   </div>
-  <!-- 工具栏 overflow:hidden 会裁掉绝对定位的菜单，所以挂到 body 上用固定定位 -->
+  <!-- 段落菜单使用窗口坐标 -->
   <Teleport to="body">
     <div v-if="headingOpen" ref="headingMenuEl" class="menu hsel-menu" :style="headingMenuStyle" role="menu" @mousedown.prevent>
       <button v-for="(label, level) in LEVELS" :key="label" class="menu-item" role="menuitem" @click="pickLevel(level)">

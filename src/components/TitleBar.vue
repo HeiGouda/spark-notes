@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import Icon from "./Icon.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
@@ -104,10 +104,13 @@ const MENU: MenuEntry[] = [
   },
 ];
 
+const tabListOpen = ref(false);
+const tabListHost = ref<HTMLElement | null>(null);
 const syncHost = ref<HTMLElement | null>(null);
 const syncMenu = ref<{ x: number; y: number } | null>(null);
 
 function onDocDown(e: MouseEvent) {
+  if (tabListOpen.value && !tabListHost.value?.contains(e.target as Node)) tabListOpen.value = false;
   if (menuOpen.value && menuHost.value && !menuHost.value.contains(e.target as Node)) menuOpen.value = false;
   if (syncMenu.value && syncHost.value && !syncHost.value.contains(e.target as Node)) syncMenu.value = null;
 }
@@ -118,7 +121,8 @@ function openSyncMenu(e: MouseEvent) {
     return;
   }
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  syncMenu.value = { x: Math.max(4, rect.right - 260), y: rect.bottom + 4 };
+  const scale = 100 / settings.zoom;
+  syncMenu.value = { x: Math.max(4, rect.right * scale - 260), y: rect.bottom * scale + 4 };
 }
 
 function syncAction(fn: () => unknown) {
@@ -187,6 +191,24 @@ const items = computed(() => {
 });
 
 const bare = computed(() => ui.shelfOpen || reading.showingBook);
+const hasSidebar = computed(() => settings.sidebarVisible && !bare.value);
+const synced = computed(() => webdav.mode === "webdav" && webdav.badge === "ok");
+const strip = ref<HTMLElement | null>(null);
+
+function revealTab() {
+  strip.value?.querySelector(".tab.is-active")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+watch([() => tabs.activePath, () => ui.mainView, bare, hasSidebar, () => items.value.length], revealTab, { flush: "post" });
+onMounted(() => {
+  revealTab();
+  window.addEventListener("resize", revealTab);
+});
+onBeforeUnmount(() => window.removeEventListener("resize", revealTab));
+
+function scrollTabs(e: WheelEvent) {
+  if (e.ctrlKey || e.shiftKey || e.deltaX || !strip.value || !e.deltaY) return;
+  strip.value.scrollLeft += e.deltaY;
+}
 
 function isActiveItem(item: (typeof items.value)[number]) {
   if (bare.value || ui.mainView !== "note") return false;
@@ -277,7 +299,8 @@ function onTabDragEnd(item: (typeof items.value)[number]) {
 
 function onEsc(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
-  if (!menuOpen.value && !syncMenu.value) return;
+  if (!menuOpen.value && !syncMenu.value && !tabListOpen.value) return;
+  tabListOpen.value = false;
   menuOpen.value = false;
   syncMenu.value = null;
   e.preventDefault();
@@ -285,17 +308,20 @@ function onEsc(e: KeyboardEvent) {
 </script>
 
 <template>
-  <header class="titlebar" :class="{ 'with-sidebar': settings.sidebarVisible && !bare, 'is-mac': isMac }" data-tauri-drag-region>
+  <header class="titlebar" :class="{ 'with-sidebar': hasSidebar, 'is-mac': isMac }" data-tauri-drag-region>
     <div ref="menuHost" class="tb-left" data-tauri-drag-region>
-      <img class="tb-logo" src="/logo.png" alt="Spark" width="20" height="20" draggable="false" />
+      <img class="tb-logo" src="/spark.svg" alt="Spark" width="31" height="31" draggable="false" />
+      <strong v-if="hasSidebar" class="wordmark" data-tauri-drag-region>Spark</strong>
       <button class="btn" :class="{ 'is-active': menuOpen }" title="菜单" @click="menuOpen = !menuOpen"><Icon name="menu" /></button>
       <MenuList v-if="menuOpen" :items="MENU" @done="menuOpen = false" />
-      <button class="btn" :class="{ 'is-active': ui.shelfOpen }" :title="tipFor('打开书架', 'shelf.toggle')" @click="run('shelf.toggle')"><Icon name="book" /></button>
+      <button v-if="!hasSidebar" class="btn" :class="{ 'is-active': ui.shelfOpen }" :title="tipFor('打开书架', 'shelf.toggle')" @click="run('shelf.toggle')"><Icon name="book" /></button>
       <button v-if="!bare" class="btn" :title="tipFor('显示/隐藏侧栏', 'view.toggleSidebar')" @click="run('view.toggleSidebar')"><Icon name="sidebar" /></button>
-      <button v-if="!bare" class="btn" :title="tipFor('后退', 'nav.back')" :disabled="!tabs.canBack" @click="run('nav.back')"><Icon name="left" /></button>
-      <button v-if="!bare" class="btn" :title="tipFor('前进', 'nav.forward')" :disabled="!tabs.canForward" @click="run('nav.forward')"><Icon name="right" /></button>
     </div>
-    <div v-if="!bare" class="tabs" role="tablist">
+    <div v-if="!bare && vault.root" class="history-buttons" data-tauri-drag-region>
+      <button class="btn" :title="tipFor('后退', 'nav.back')" :disabled="!tabs.canBack" @click="run('nav.back')"><Icon name="left" /></button>
+      <button class="btn" :title="tipFor('前进', 'nav.forward')" :disabled="!tabs.canForward" @click="run('nav.forward')"><Icon name="right" /></button>
+    </div>
+    <div v-if="!bare" ref="strip" class="tabs" role="tablist" @wheel.passive="scrollTabs">
       <button
         v-if="ui.chatOpen"
         class="tab"
@@ -306,7 +332,7 @@ function onEsc(e: KeyboardEvent) {
         @click="run('ai.chat')"
         @mouseup="$event.button === 1 && ui.closeChat()"
       >
-        <span class="name">AI 对话</span>
+        <Icon name="sparkle" class="tab-kind" /><span class="name">AI 对话</span>
         <span class="x" :title="tipFor('关闭', 'tab.close')" @click.stop="ui.closeChat()"><Icon name="close" sm /></span>
       </button>
       <button
@@ -328,18 +354,28 @@ function onEsc(e: KeyboardEvent) {
         @dragend="onTabDragEnd(item)"
       >
         <Icon v-if="item.book" class="tab-kind" name="book" sm />
-        <Icon v-else-if="item.tab.kind !== 'note'" class="tab-kind" :name="openIcon(item.tab.kind)" sm />
+        <Icon v-else class="tab-kind" :name="openIcon(item.tab.kind)" sm />
         <span class="name">{{ item.name }}</span>
         <span class="x" :title="tipFor('关闭', 'tab.close')" @click.stop="tabs.closeGroup(item.tab.path)"><Icon name="close" sm /></span>
       </button>
-      <button class="btn tab-add" :title="tipFor('新建笔记', 'file.newNote')" :disabled="!vault.root" @click="run('file.newNote')"><Icon name="plus" sm /></button>
     </div>
+    <div v-if="!bare && items.length + Number(ui.chatOpen) > 1" ref="tabListHost" class="tab-picker">
+      <button class="btn" title="切换标签页" :aria-expanded="tabListOpen" @click="tabListOpen = !tabListOpen"><Icon name="down" sm /></button>
+      <div v-if="tabListOpen" class="menu tab-picker-list" role="menu" @click="tabListOpen = false">
+        <button v-if="ui.chatOpen" class="menu-item" role="menuitem" @click="run('ai.chat')">AI 对话</button>
+        <button v-for="entry in items" :key="entry.key" class="menu-item" role="menuitem" :title="entry.name" @click="activateItem(entry)">
+          <span class="mark"><Icon v-if="isActiveItem(entry)" name="check" sm /></span><span class="label">{{ entry.name }}</span>
+        </button>
+      </div>
+    </div>
+    <button v-if="!bare && vault.root" class="btn tab-add" :title="tipFor('新建笔记', 'file.newNote')" :disabled="!vault.root" @click="run('file.newNote')"><Icon name="plus" /></button>
     <div class="tb-drag" data-tauri-drag-region />
     <div class="tb-right" data-tauri-drag-region>
       <div v-if="!bare" ref="syncHost" class="sync-host">
         <button class="btn sync" :class="{ 'is-active': syncMenu }" :title="syncMenu ? undefined : !vault.root ? NEED_VAULT_FOR_SYNC : (webdav.mode === 'webdav' ? webdav.title : (gitSyncActive() ? git.syncTitle : '尚未配置同步\n点击打开同步设置'))" @click="onSync($event)">
-          <Icon name="sync" />
-          <span v-if="webdav.mode === 'webdav' && webdav.badge !== 'unknown'" class="dot" :class="webdav.badge === 'failed' ? 'is-bad' : `is-${webdav.badge}`" />
+          <template v-if="synced"><Icon name="cloud-ok" /><span class="sync-label">已同步</span></template>
+          <Icon v-else name="sync" />
+          <span v-if="!synced && webdav.mode === 'webdav' && webdav.badge !== 'unknown'" class="dot" :class="webdav.badge === 'failed' ? 'is-bad' : `is-${webdav.badge}`" />
           <span v-else-if="gitSyncActive() && git.dirty" class="dot git-dirty" />
         </button>
         <div v-if="syncMenu" class="menu sync-menu" role="menu" :style="{ left: `${syncMenu.x}px`, top: `${syncMenu.y}px` }">
@@ -375,11 +411,11 @@ function onEsc(e: KeyboardEvent) {
           </button>
         </div>
       </div>
-      <button v-if="!bare" class="btn" :title="tipFor('全文搜索', 'search.focus')" :disabled="!vault.root" @click="run('search.focus')"><Icon name="search" /></button>
+      <button v-if="!bare && (!hasSidebar || ui.view === 'search')" class="btn" :title="tipFor('全文搜索', 'search.focus')" :disabled="!vault.root" @click="run('search.focus')"><Icon name="search" /></button>
       <button class="btn" :title="tipFor(`切换到${themeName(settings.toggleThemeTarget)}`, 'view.toggleNight')" @click="run('view.toggleNight')">
         <Icon :name="isDarkTheme(settings.theme) ? 'sun' : 'moon'" />
       </button>
-      <button class="btn" :title="tipFor('设置', 'app.settings')" @click="run('app.settings')"><Icon name="settings" /></button>
+      <button v-if="!hasSidebar" class="btn" :title="tipFor('设置', 'app.settings')" @click="run('app.settings')"><Icon name="settings" /></button>
     </div>
     <div v-if="!isMac" class="win">
       <button title="最小化" @click="winAction(() => win.minimize())"><Icon name="min" /></button>

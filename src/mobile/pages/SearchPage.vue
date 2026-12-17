@@ -54,14 +54,14 @@ function iconOf(path: string): IconName {
 </script>
 
 <template>
-  <div class="page">
-    <div class="top" style="padding: 0 8px 0 14px; border-bottom: 0">
-      <div class="inp" style="flex: 1; height: 40px; border-radius: 20px">
-        <span style="padding-left: 12px; color: var(--muted); display: grid"><Icon name="search" :size="18" /></span>
-        <input ref="box" v-model="query" type="search" :placeholder="`搜索 ${store.current?.name ?? ''}`" style="height: 36px" />
-        <button v-if="query" class="ib" style="width: 34px; height: 34px" @click="clear"><Icon name="x" :size="16" /></button>
+  <div class="page search-page">
+    <div class="top">
+      <div class="search-box">
+        <Icon name="search" :size="20" />
+        <input ref="box" v-model="query" type="search" placeholder="搜索标题、正文或 #标签" aria-label="搜索笔记" />
+        <button v-if="query" class="ib" aria-label="清除搜索内容" @click="clear"><Icon name="x" :size="18" /></button>
       </div>
-      <button class="btn text" style="height: 40px" @click="back()">取消</button>
+      <button class="btn text" @click="back()">取消</button>
     </div>
     <div class="scroll">
       <div v-if="error" class="m-empty">搜索出错：{{ error }}</div>

@@ -99,7 +99,7 @@ function pick(id: string) {
     <div class="chat-head">
       <button class="ib" title="历史对话" @click="emit('history')"><Icon name="menu" /></button>
       <b class="chat-title">{{ chat.current?.title || "新对话" }}</b>
-      <button class="ib" title="新对话" @click="emit('fresh')"><Icon name="plus" /></button>
+      <button class="ib" title="新对话" @click="emit('fresh')"><Icon name="pen" /></button>
       <slot name="extra"></slot>
     </div>
     <div ref="thread" class="chat-thread">
@@ -110,26 +110,26 @@ function pick(id: string) {
       <template v-for="(m, i) in messages" :key="m.id">
         <div v-if="i === dividerAt" class="chat-div">更早的 {{ chat.plan.omitted }} 条消息未发送给 AI</div>
         <div class="bubble" :class="m.role">
+          <div v-if="m.role === 'assistant'" class="byline"><span><Icon name="spark" :size="19" /></span>Spark 助手</div>
           <div v-if="m.role === 'assistant'" class="md" v-html="messageHtml(m)"></div>
           <div v-else class="plain">{{ m.content }}</div>
           <div v-if="m.role === 'assistant' && !m.content && !m.error && chat.running && i === messages.length - 1" class="typing"><i></i><i></i><i></i></div>
           <p v-if="m.error" class="err">{{ m.error }}</p>
           <div v-if="m.role === 'assistant' && (m.content || m.error)" class="ops">
-            <button @click="copy(m)">复制</button>
-            <button v-if="i === messages.length - 1 && !chat.running" @click="chat.regenerate()">重新生成</button>
+            <button title="复制" aria-label="复制" @click="copy(m)"><Icon name="copy" :size="19" /></button>
+            <button v-if="i === messages.length - 1 && !chat.running" title="重新生成" aria-label="重新生成" @click="chat.regenerate()"><Icon name="sync" :size="19" /></button>
             <span v-if="m.model" class="who">{{ m.model }}</span>
           </div>
         </div>
       </template>
     </div>
     <div class="composer">
+      <textarea ref="box" v-model="chat.draft" rows="1" placeholder="输入消息…" aria-label="输入消息" @input="grow"></textarea>
       <div class="ctl">
         <button class="model-chip" :disabled="!ai.models.length" @click="picking = true">
           <span>{{ chat.model ? modelLabel(chat.model) : "还没有模型" }}</span><Icon name="down" :size="16" />
         </button>
-      </div>
-      <div class="in">
-        <textarea ref="box" v-model="chat.draft" rows="1" placeholder="输入消息" @input="grow"></textarea>
+        <span class="grow"></span>
         <button v-if="chat.running" class="send" title="停止" @click="chat.stop()"><Icon name="stop" :size="20" /></button>
         <button v-else class="send" :class="{ off: !canSend }" :disabled="!canSend" title="发送" @click="send"><Icon name="up" :size="20" /></button>
       </div>

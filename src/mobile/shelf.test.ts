@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { ShelfBook } from "./api";
-import { bookStem, resolveShelfVault, sortBooks } from "./shelf";
+import { bookStem, resolveShelfVault, resumeReading, sortBooks } from "./shelf";
 
 const book = (name: string, addedMs: number): ShelfBook => ({ id: name, name, size: 1, addedMs, origin: "import" });
 
@@ -10,6 +10,20 @@ describe("书架排序", () => {
 
   it("按导入时间，新的在前", () => {
     expect(sortBooks(books, "added").map((b) => b.name)).toEqual(["原则.mobi", "三体.epub", "人类简史.epub"]);
+  });
+
+  it("最近阅读排在导入时间之前，继续阅读跳过已读完和移除的书", () => {
+    const recent = [
+      { id: "已删除", chapter: "一" },
+      { id: books[0].id, chapter: "二" },
+      { id: books[2].id, chapter: "三" },
+    ];
+    const ordered = sortBooks(books, "recent", recent);
+    expect(ordered).toEqual([books[0], books[2], books[1]]);
+    const progress = { [books[0].id]: .998, [books[1].id]: .12, [books[2].id]: .52 };
+    expect(resumeReading(ordered, progress, recent)).toEqual({ book: books[2], chapter: "三", percent: 52 });
+    expect(resumeReading(books, {}, recent)).toBeNull();
+    expect(resumeReading(books, { [books[0].id]: .002 }, [])).toEqual({ book: books[0], chapter: "", percent: 1 });
   });
 
   it("按书名排序，不改原来的数组", () => {

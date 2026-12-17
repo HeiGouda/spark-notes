@@ -9,13 +9,13 @@ import { useTabsStore } from "../stores/tabs";
 import { useSearchStore } from "../stores/search";
 import { useNoticeStore } from "../stores/notice";
 
-/** 对应设计稿正文底部的“反向链接”：列出引用当前笔记的笔记及所在行 */
+/** 编辑区底部的“反向链接”：固定在最下方，列出引用当前笔记的笔记及所在行 */
 const props = defineProps<{ path: string }>();
 const vault = useVaultStore();
 const tabs = useTabsStore();
 const search = useSearchStore();
 const items = ref<Backlink[]>([]);
-const open = ref(true);
+const open = ref(false);
 
 async function load() {
   if (!vault.root || !search.ready) return;
@@ -52,8 +52,9 @@ function openSource(b: Backlink) {
 <template>
   <section class="backlinks" aria-label="反向链接">
     <div class="bl-inner">
-      <button class="bl-head" type="button" @click="open = !open">
-        <Icon :name="open ? 'down' : 'right'" sm />反向链接<span class="bl-count">{{ items.length }}</span>
+      <button class="bl-head" type="button" :aria-expanded="open" @click="open = !open">
+        <Icon name="link" sm />反向链接<span class="bl-count">{{ items.length }}</span>
+        <Icon :name="open ? 'down' : 'up'" sm />
       </button>
       <template v-if="open">
         <a v-for="b in items" :key="b.path + b.line" class="bl-item" href="#" @click.prevent="openSource(b)">

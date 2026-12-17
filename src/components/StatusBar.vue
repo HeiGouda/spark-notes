@@ -38,7 +38,7 @@ const saveText = computed(() => {
   <footer class="statusbar" :style="reading.showingBook ? readChrome : undefined">
     <template v-if="reading.showingBook">
       <template v-if="reading.readStatus">
-        <span class="sb">{{ reading.readStatus.chapter || "正文" }}</span>
+        <span class="sb chapter" :title="reading.readStatus.chapter">{{ reading.readStatus.chapter || "正文" }}</span>
         <span v-if="reading.readStatus.paged && reading.readStatus.page" class="sb">{{ reading.readStatus.page }}</span>
         <span v-if="reading.readStatus.place" class="sb">{{ reading.readStatus.place }}</span>
         <span class="sb">{{ reading.readStatus.percent }}</span>
@@ -54,7 +54,7 @@ const saveText = computed(() => {
       <span class="sb">{{ Math.round(diagram.zoom * 100) }}%</span>
     </template>
     <template v-else-if="tabs.active">
-      <span class="sb">字数 {{ editorStore.words.toLocaleString("zh-CN") }}</span>
+      <span class="sb">{{ editorStore.words.toLocaleString("zh-CN") }} 字</span>
       <span class="sb">行 {{ editorStore.line }}，列 {{ editorStore.col }}</span>
     </template>
     <span class="sb-flex" />
@@ -62,7 +62,7 @@ const saveText = computed(() => {
     <span v-else-if="notice.info" class="sb info" :title="notice.info" @click="notice.clear()">{{ notice.info }}</span>
     <template v-if="tabs.active && !reading.showingBook">
       <span class="sb" :class="{ err: tabs.active.status === 'error' }">
-        <Icon v-if="tabs.active.status === 'saved'" class="ok" name="check" sm />{{ saveText }}
+        <Icon v-if="tabs.active.status === 'saved'" class="ok" name="tick" sm />{{ saveText }}
       </span>
     </template>
   </footer>

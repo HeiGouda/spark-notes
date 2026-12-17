@@ -23,12 +23,30 @@ export function bookStem(name: string): string {
   return i > 0 ? clean.slice(0, i) : clean;
 }
 
-/** 还没有阅读进度时，“最近阅读”和“导入时间”都按导入先后排 */
-export function sortBooks(books: ShelfBook[], key: ShelfSort): ShelfBook[] {
+interface RecentBook {
+  id: string;
+  chapter: string;
+}
+
+/** 最近阅读顺序只在本地使用，不逐本查询进度或解析目录。 */
+export function sortBooks(books: ShelfBook[], key: ShelfSort, recent: RecentBook[] = []): ShelfBook[] {
   const out = [...books];
   if (key === "name") out.sort((a, b) => a.name.localeCompare(b.name, "zh"));
-  else out.sort((a, b) => b.addedMs - a.addedMs);
+  else if (key === "recent" && recent.length) {
+    const rank = new Map(recent.map((entry, i) => [entry.id, i]));
+    out.sort((a, b) => (rank.get(a.id) ?? recent.length) - (rank.get(b.id) ?? recent.length) || b.addedMs - a.addedMs);
+  } else out.sort((a, b) => b.addedMs - a.addedMs);
   return out;
+}
+
+export function resumeReading(ordered: ShelfBook[], progress: Record<string, number>, recent: RecentBook[]) {
+  const book = ordered.find(({ id }) => progress[id] > 0 && progress[id] < 0.995);
+  if (!book) return null;
+  return {
+    book,
+    chapter: recent.find((entry) => entry.id === book.id)?.chapter ?? "",
+    percent: Math.max(1, Math.round(progress[book.id] * 100)),
+  };
 }
 
 /**
@@ -117,7 +135,18 @@ export const useShelf = defineStore("shelf", () => {
     return coverRun;
   }
 
-  const shown = computed(() => sortBooks(books.value, sort.value));
+  const recent = ref<RecentBook[]>([]);
+  const recentBooks = computed(() => sortBooks(books.value, "recent", recent.value));
+  const shown = computed(() => sort.value === "recent" ? recentBooks.value : sortBooks(books.value, sort.value));
+  const resume = computed(() => resumeReading(recentBooks.value, progress.value, recent.value));
+
+  function rememberReading(id: string, chapter: string, fraction: number) {
+    progress.value[id] = fraction;
+    recent.value = [{ id, chapter: chapter.slice(0, 200) }, ...recent.value.filter((b) => b.id !== id)].slice(0, 50);
+    try {
+      localStorage.setItem("spark-recent-books", JSON.stringify(recent.value));
+    } catch { /* 无法存储时，本次会话仍可继续阅读 */ }
+  }
   const onCloud = computed(() => new Set(cloud.value.filter((b) => b.localId).map((b) => b.localId)));
 
   async function persist() {
@@ -168,6 +197,10 @@ export const useShelf = defineStore("shelf", () => {
   }
 
   async function init() {
+    try {
+      const list = JSON.parse(localStorage.getItem("spark-recent-books") ?? "[]");
+      if (Array.isArray(list)) recent.value = list.filter((b) => typeof b?.id === "string" && typeof b.chapter === "string").slice(0, 50);
+    } catch { /* 不影响原有阅读进度 */ }
     const s = await open();
     const id = await s.get<unknown>("shelfVaultId");
     const dir = await s.get<unknown>("shelfRemoteDir");
@@ -195,7 +228,7 @@ export const useShelf = defineStore("shelf", () => {
   }
 
   return {
-    books, cloud, vaultId, remoteDir, usage, sort, error, shown, onCloud, progress, downloads, covers,
+    books, cloud, vaultId, remoteDir, usage, sort, error, shown, onCloud, progress, downloads, covers, resume, rememberReading,
     init, refreshLocal, addLocal, refreshCloud, setVault, setRemoteDir, download, ensureCovers, reloadCovers,
   };
 });

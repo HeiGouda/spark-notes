@@ -1,0 +1,220 @@
+/* 桌面工作区 */
+.titlebar.with-sidebar .tb-left { gap: 12px; padding-inline: calc(var(--side-pad) + 3px) }
+.titlebar.with-sidebar .tb-logo { margin-right: -2px }
+.wordmark { font-family: var(--f-ui); font-weight: 690 }
+.history-buttons { gap: 5px }
+.titlebar .tab.is-active::before { inset-inline: 0 }
+.tab.is-active::after { display: none }
+.tab { flex-shrink: 0 }
+.tab:not(.is-active) .x { position: absolute; right: 4px; background: var(--paper) }
+.tab:not(.is-active):not(:hover) .x { pointer-events: none }
+.tab:not(.is-active) { padding-right: 20px }
+.tab:not(.is-active) .tab-kind { color: var(--ink) }
+.sync-label, .sb:has(.ok) { color: var(--accent) }
+.win { padding-inline: 16px 10px; position: relative }
+.win::before { content: ""; width: 1px; height: 18px; left: 0; background: var(--line); position: absolute; align-self: center }
+.views:not(:has(.side-create)) { border: 0 }
+.side-create .write { padding-left: 40px }
+.side-create .write .ico { width: 17px; height: 17px }
+.side-create .new-btn { width: 43px }
+.search-entry kbd { font: 12px "Segoe UI", sans-serif }
+.side-foot { height: 62px; gap: 2px }
+.tree-head { min-height: 34px; gap: 2px }
+.tree[role=tree] { padding: 0 var(--side-pad) 10px; scrollbar-width: thin }
+.tree[role=tree] .tree-node { position: relative; padding: 0 10px 0 12px; gap: 8px; height: 34px; font-size: 13.5px; margin: 1px 0 }
+.tree[role=tree] .tree-node.is-folder { font-size: 14.5px; font-weight: 620; height: 42px; gap: 10px; padding-left: 0; color: var(--ink); margin: 0 }
+.stamp-action { display: inline-flex; background: transparent; border: none; cursor: pointer; border-radius: 8px }
+.stamp-action:hover, .stamp-action:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px }
+.tree[role=tree] .tree-node:not(.is-folder) { padding-left: 14px; gap: 7px }
+.tree .tree-node.is-active::after { content: ""; position: absolute; left: 5px; top: calc(50% - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: var(--accent) }
+.tree .tree-node.is-active .entry-icon { stroke-width: 2 }
+.tree-node.is-active .name { font-weight: 630 }
+.tree-branch { margin: 0 0 2px 37px; padding-left: 17px; position: relative; display: flex; flex-direction: column }
+.tree-branch .tree-branch { margin-left: 22px }
+.tree-branch .tree-branch .tree-branch { margin-left: 0; padding-left: 12px }
+.tree-branch > .tree-node::before { content: ""; position: absolute; width: 14px; height: 25px; left: -17px; bottom: 50%; border: solid color-mix(in srgb, var(--muted) 22%, var(--line)); border-width: 0 0 1px 1px; border-bottom-left-radius: 8px; pointer-events: none }
+.tree-branch > .tree-node:not(:last-of-type) + .tree-branch::before { content: ""; position: absolute; left: -39px; height: calc(100% + 22px); top: -21px; border-left: 1px solid var(--line-strong) }
+.tree-branch > .tree-node:not(:first-child)::before { height: 38px }
+.tree-branch .tree-branch .tree-branch > .tree-node::before { left: -12px; width: 10px }
+.tree-branch .tree-branch .tree-branch::before { display: none }
+.tree-node .name { min-width: 0 }
+.view-head { margin: 13px var(--side-pad) 10px; gap: 10px }
+.view-head strong { font-size: 16px }
+.side-search { height: 40px; margin: 0 var(--side-pad) 10px; border-radius: 9px; background: var(--paper); padding-inline: 11px }
+.side-view .tree { padding-inline: var(--side-pad) }
+.side-view .result { padding: 12px; border-radius: 10px }
+.result-title { font-size: 14px }
+.result-snip { font-size: 13px; margin: 6px 0 0 }
+.side-hint { padding-inline: var(--side-pad) }
+.start-note { max-width: 36em }
+.start-note h1 { font-size: 28px; margin: 19px 0 }
+.start-note p { font-size: 13px }
+.start-actions { margin-top: 19px }
+.start-actions button, .shelf-bar :is(.btn-primary,.plain-btn), .resume-text .btn-primary, .settings-footer .btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 37px; padding-inline: 16px; font-size: 14px; border-radius: 8px }
+.btn-primary:not(.btn-danger) { background-color: var(--action) }
+:root.night :is(.side-create,.btn-primary) { color: #fff }
+.focus-exit { position: absolute; z-index: 10; top: 18px; right: 26px; cursor: pointer; border: none; background: transparent; color: var(--accent); font-size: 14px; display: flex; align-items: center; gap: 6px }
+.is-chrome-hidden:has(.focus-exit) .doc { padding-top: 76px }
+.doc-actions { gap: 12px; padding-top: 8px }
+.doc-actions .btn { color: var(--ink-2) }
+.doc-actions .starred { color: var(--accent) }
+.doc-meta { gap: 9px }
+.doc-meta .date { padding-right: 17px; margin-right: 8px; line-height: 18px }
+.doc-meta .date .ico { width: 16px; height: 16px }
+.doc-meta .chip { font-size: 12.5px; padding: 3px 9px; line-height: 1.5; background: var(--hover) }
+.doc-meta .chip-x { display: none }
+.doc-meta .chip:is(:hover,:focus-within) .chip-x { display: inline-block }
+.doc-meta:has(.chip) .tag-add { opacity: 0 }
+.doc-meta:is(:hover,:focus-within) .tag-add { opacity: 1 }
+.pm > p:first-child:has(> .img-frame:first-child .panorama) { margin-bottom: 17px }
+.pm > p:first-child > .img-frame:first-child:has(img.panorama:not([style*="width"])) { width: 100% }
+.pm > p:first-child > .img-frame:first-child img.panorama:not([width],.is-broken,[style*="width"]) { width: 100%; height: clamp(110px, 18cqw, 185px); object-fit: cover; object-position: center 54%; border-radius: 11px }
+.editor-pane > .backlinks:not(:has(.bl-head[aria-expanded=true])) .bl-inner { width: calc(100% - 44px); max-width: none }
+.bl-head { gap: 15px; font-size: 12px; font-weight: 450 }
+.bl-count { background: transparent; padding: 0 }
+.bl-head[aria-expanded=true] { font-size: 17px; font-weight: 630; color: var(--ink) }
+.bl-head[aria-expanded=true] .ico:last-child { margin-left: auto }
+.bl-item { padding-block: 13px; border-bottom: 1px solid var(--line) }
+.bl-title { font-size: 14px }
+.mask > .pop { border-radius: 16px; box-shadow: var(--shadow) }
+.menu { box-shadow: 0 10px 36px #18191e1f, 0 2px 6px #18191e0b; border-color: var(--line) }
+.menu-item { border-radius: 6px }
+.new-menu, .sort-menu { padding: 7px }
+.new-menu .menu-item, .sort-menu .menu-item { height: 36px }
+
+/* 设置 */
+.pop.settings { width: min(898px, 94cqw); max-width: none; height: min(705px, 92cqh); overflow: hidden; border: 0; border-radius: 18px }
+.settings-nav { width: clamp(135px, 20cqw, 214px); padding: 24px 16px; gap: 3px; background: var(--sidebar); overflow: auto }
+.settings-nav h2 { padding: 0 12px; margin: 0 0 22px; line-height: 1.55; font-size: 21px }
+.settings-tab { flex: none; display: flex; align-items: center; height: 43px; border-radius: 8px; font-size: 14.5px; padding: 0 11px; gap: 12px }
+.settings-tab .ico { width: 18px; height: 18px }
+.settings-tab.on { color: var(--accent) }
+.setting-title, .settings-footer { display: flex; align-items: center; justify-content: space-between; padding: 0 26px 0 29px; flex: none; height: 77px }
+.setting-title h2 { font-size: 21px }
+.settings-footer { height: 67px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; margin-top: auto }
+.settings-main > .git-body { padding: 4px 29px 25px; gap: 11px }
+.settings-main .git-body :is(label,.git-row) { font-size: 14px; min-height: 35px }
+.settings-main .git-sec { font-size: 13px; padding: 6px 0 0 }
+.settings-main .git-sec:first-child { color: var(--ink); padding-top: 0 }
+.settings-main .git-hint { font-size: 12.5px; line-height: 1.6 }
+.settings-main .set-select, .settings-main .git-body input[type=text] { border-radius: 8px; height: 36px; font-size: 13.5px }
+.theme-cards { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 13px; margin: 4px 0 6px }
+.theme-cards label { display: grid; gap: 9px; text-align: center; justify-items: center; cursor: pointer; position: relative }
+.theme-cards input { position: absolute; opacity: 0; width: 100%; height: 100%; cursor: pointer }
+.theme-cards .sw { width: 100%; height: clamp(45px, 8.5cqh, 75px); border-radius: 10px; border-color: #686b7426; pointer-events: none }
+.theme-cards .sw::after { border-radius: 4px; height: 5%; width: 45%; left: 39%; top: 22%; margin: 0; box-shadow: 0 11px color-mix(in srgb, var(--sw-accent) 28%,transparent), 0 21px color-mix(in srgb, var(--sw-accent) 28%,transparent), 0 31px color-mix(in srgb, var(--sw-accent) 28%,transparent) }
+.theme-cards .sw::before { content: ""; position: absolute; left: 6%; top: 15%; height: 4px; width: 21%; border-radius: 4px; background: var(--sw-accent); opacity: .8 }
+.theme-cards input:checked + .sw { outline: 2px solid var(--accent); outline-offset: 2px }
+.theme-cards input:focus-visible + .sw { outline: 2px dashed var(--accent); outline-offset: 3px }
+.settings-main :is(.git-body,.pref-group) > .git-check:has(> input[type=checkbox]:only-child) { min-height: 48px; border-bottom: 1px solid var(--line); justify-content: space-between }
+.settings-main :is(.git-body,.pref-group) > .git-check > input[type=checkbox]:only-child { appearance: none; order: 1; background: var(--line-strong); width: 35px; height: 20px; flex: none; border-radius: 999px; cursor: pointer; padding: 3px }
+.settings-main :is(.git-body,.pref-group) > .git-check > input[type=checkbox]:only-child:checked { background: var(--action) }
+.settings-main :is(.git-body,.pref-group) > .git-check > input[type=checkbox]:only-child::before { display: block; content: ""; background: white; width: 14px; height: 14px; border-radius: 50% }
+.settings-main :is(.git-body,.pref-group) > .git-check > input[type=checkbox]:only-child:checked::before { transform: translateX(15px) }
+.pref-group { border: 1px solid var(--line); border-radius: 14px; padding: 0 19px }
+.settings-main .pref-group > .git-check:has(> input[type=checkbox]:only-child), .pref-group .git-row { min-height: 53px }
+.pref-group .git-hint { margin-bottom: 10px }
+.look-body .git-row :is(input,select) { margin-left: auto; width: min(147px, 45%) }
+
+/* 书架 */
+@container desktop (min-width: 880px) {
+  .app:has(.shelf) .titlebar:not(.is-mac) { position: absolute; right: 0; top: 0; height: 62px; z-index: 2; box-shadow: none }
+  .app:has(.shelf) .titlebar:not(.is-mac) :is(.tb-left,.tb-right,.tb-drag) { display: none }
+  .app:not(.is-mac) .shelf-bar { padding-right: 183px }
+}
+.shelf-bar { height: 63px; padding-inline: 26px; gap: 12px }
+.shelf-bar strong { font-size: 22px; white-space: nowrap }
+.shelf-search { display: flex; align-items: center; gap: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 9px; padding: 0 12px; height: 40px; width: min(260px, 26cqw); min-width: 80px }
+.shelf-search input { width: 100%; min-width: 0; border: none; outline: none; background: transparent; color: var(--ink); font: 13.5px var(--f-ui) }
+.shelf-search:focus-within { border-color: var(--accent) }
+.shelf-content { overflow: auto; padding: 40px 30px; width: 100% }
+.shelf-content > *, .shelf-cloud .shelf-grid { max-width: 1130px; width: 100%; margin: 0 auto }
+.shelf-resume { display: flex; align-items: center; position: relative; isolation: isolate; overflow: hidden; cursor: pointer; border: none; text-align: left; padding: 20px 26px; gap: 25px; background: linear-gradient(125deg,var(--accent-soft),var(--hover)); border-radius: 17px }
+.shelf-resume::before { content: ""; position: absolute; inset: 0 0 0 58%; background: url('/pine-lake.png') center 65% / cover; mask-image: linear-gradient(90deg,transparent,black); opacity: .65; z-index: -1 }
+.shelf-resume .shelf-cover { width: 105px; flex: none }
+.resume-text { display: grid; gap: 14px; width: min(340px,55%); color: var(--muted); font-size: 12.5px }
+.resume-text b { font-size: 20px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.resume-text > span { display: flex; gap: 12px; align-items: center }
+.resume-text progress { flex: 1; min-width: 0; accent-color: var(--action); height: 10px }
+.resume-text .btn-primary { justify-self: start }
+.shelf-heading { display: flex; align-items: center; gap: 19px; color: var(--muted); font-size: 13px; padding-bottom: 20px }
+.shelf-resume + .shelf-heading { padding-top: 33px }
+.shelf-heading strong { color: var(--ink); font-size: 18px }
+.shelf-heading select { margin-left: auto; border: 0; padding: 5px; background: var(--paper); color: var(--accent); cursor: pointer }
+.shelf .shelf-grid { grid-template-columns: repeat(auto-fill,minmax(144px,1fr)); padding: 0 0 22px; gap: 30px }
+.shelf-card { min-width: 0 }
+.shelf-cover { aspect-ratio: 5/7; border: 0; border-radius: 3px 8px 8px 3px; box-shadow: 0 4px 12px #1829431c, 0 1px 3px #18294312 }
+.shelf-name { font-size: 16px; font-weight: 560; margin: 16px 0 7px }
+.shelf-meta { font-size: 12.5px }
+.shelf-content .shelf-card:has(img) .shelf-meter { display: none }
+.shelf-content .shelf-card:has(img) .shelf-badge { opacity: 0 }
+.shelf-content .shelf-card:is(:hover,:focus-visible) .shelf-badge { opacity: 1 }
+.shelf-reason { white-space: normal }
+@container desktop (min-height: 851px) and (min-width: 900px) {
+  .titlebar.with-sidebar .tb-left { padding-top: 15px }
+}
+@container desktop (max-width: 1050px) {
+  .win { padding: 0 }
+  .win::before { display: none }
+  .titlebar.with-sidebar .tb-left { gap: 6px; padding-inline: 12px }
+  .tab:not(.is-active) { padding-right: 10px }
+  .settings-nav { padding: 14px 7px }
+  .settings-tab { padding: 0 7px; gap: 6px; font-size: 13px }
+  .settings-main > .git-body { padding: 4px 16px 16px }
+  .theme-cards { gap: 8px }
+}
+@container desktop (max-width: 690px) {
+  .titlebar.with-sidebar .tb-left { padding: 0 4px; gap: 1px }
+  .shelf-bar { gap: 5px; padding-inline: 8px }
+  .shelf-bar img { display: none }
+  .shelf-content { padding: 15px }
+  .theme-cards { grid-template-columns: repeat(auto-fit,minmax(58px,1fr)) }
+  .settings-nav { width: 109px }
+  .settings-tab .ico { display: none }
+}
+/* 短窗口紧凑排列，给文件树与正文留出空间，不改变用户的正文字号。 */
+@container desktop (max-height: 850px) {
+  .app { --tb-h: 42px; --side-pad: 16px }
+  .titlebar.with-sidebar .tb-logo { width: 28px; height: 28px }
+  .wordmark { font-size: 21px }
+  .views { margin: 8px var(--side-pad) 6px; padding-bottom: 9px }
+  .side-create button { height: 36px }
+  .search-entry { min-height: 35px; margin: 10px 0 8px }
+  .quick-views .row { height: 34px; font-size: 13.5px }
+  .tree-head { min-height: 30px; margin-bottom: 1px }
+  .tree[role=tree] .tree-node { height: 30px; font-size: 13px }
+  .tree[role=tree] .tree-node.is-folder { height: 37px; font-size: 14px; gap: 7px }
+  .tree-node .folder-stamp { width: 24px; height: 24px; border-radius: 7px }
+  .tree-node .folder-stamp .ico { width: 16px; height: 16px }
+  .tree[role=tree] .row > .entry-icon.ico { width: 15px; height: 15px }
+  .tree-branch { margin-left: 33px; padding-left: 14px }
+  .tree-branch > .tree-node::before { width: 12px; left: -14px }
+  .tree-branch > .tree-node:not(:last-of-type) + .tree-branch::before { left: -36px }
+  .side-foot { height: 51px }
+  .note-toolbar { height: 40px; gap: 2px }
+  .note-toolbar .btn { height: 30px; min-width: 29px }
+  .note-toolbar .btn:not(.btn-ai) { width: 29px }
+  .note-toolbar .btn > .ico:not(.ico-sm) { width: 17px; height: 17px }
+  .doc { padding-top: 23px }
+  .doc-header { margin-bottom: 6px }
+  .doc-title { font-size: 1.91em }
+  .doc-meta { margin-bottom: 15px }
+  .doc-meta .chip { padding: 2px 8px }
+  .pm h1, .pm h2, .pm h3, .pm h4, .pm h5, .pm h6 { margin-block: 15px 6px }
+  .pm li { margin-block: 2px }
+  .pm > p:first-child:has(> .img-frame:first-child .panorama) { margin-bottom: 13px }
+  .pm > p:first-child > .img-frame:first-child img.panorama:not([width],.is-broken,[style*="width"]) { height: clamp(100px, 18cqh, 155px) }
+  .editor-pane > .backlinks .bl-head { min-height: 29px }
+  .statusbar { height: 31px }
+}
+@container desktop (min-width: 1051px) and (max-height: 850px) {
+  .titlebar.with-sidebar .tb-left { gap: 8px; padding-inline: var(--side-pad) }
+}
+.titlebar.with-sidebar.is-mac .tb-left { padding-left: 78px; gap: 3px }
+@container desktop (max-height: 630px) {
+  .setting-title, .settings-footer { height: 47px }
+  .side-foot { height: 42px }
+  .tree[role=tree] .tree-node, .tree[role=tree] .tree-node.is-folder { height: 31px }
+  .side-create .write { padding-left: 5px }
+  .quick-views .row { padding-inline: 0 }
+}

@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "../styles/tokens.css";
 import "../styles/diagram.css";
 import "./mobile.css";
+import "./pine.css";
 import App from "./App.vue";
 import { installBackButton } from "./nav";
 import { installKeyboardInset } from "./keyboard";

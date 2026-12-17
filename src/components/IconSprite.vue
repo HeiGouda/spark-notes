@@ -1,6 +1,21 @@
-<!-- 图标与 prototype/index.html 中的 SVG sprite 一致 -->
+<!-- 桌面端图标 -->
 <template>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-brief" viewBox="0 0 24 24"><rect x="2" y="6.5" width="20" height="14.5" rx="3"/><path d="M8 6V4q0-1 1-1h6q1 0 1 1v2M2.5 12h19M12 11v3"/></symbol>
+    <symbol id="i-peak" viewBox="0 0 24 24"><circle cx="17.5" cy="5" r="2.3"/><path d="M1.3 20 9 6l8 14H1.3ZM13 13l3-4 7 11h-5"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M2.4 5.2Q7 3.6 12 6.6q5-3 9.6-1.4v14.1Q16.8 17.6 12 20q-5-2.4-9.6-.7ZM12 6.6V20"/></symbol>
+    <symbol id="i-nib" viewBox="0 0 24 24"><path d="m3 21 3-13 8-5 7 7-5 8-13 3zm0 0 7-7M12 5l7 7"/><circle cx="11" cy="13" r="1.6"/></symbol>
+    <symbol id="i-lamp" viewBox="0 0 24 24"><path d="M9 18c0-4-4-4-4-9a7 7 0 1 1 14 0c0 5-4 5-4 9ZM10 21.4h4"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5.2"/><path d="M12 12h.1" stroke-width="3"/></symbol>
+    <symbol id="i-notebook" viewBox="0 0 24 24"><path d="M6.5 3.2h11.6a1.7 1.7 0 0 1 1.7 1.7v15a1 1 0 0 1-1 1H6.6a2.6 2.6 0 0 1-2.6-2.6V5.9a2.6 2.6 0 0 1 2.5-2.7ZM4 18.7a2.6 2.6 0 0 1 2.6-2.6h13.2M8.5 3.5v12.3"/></symbol>
+    <symbol id="i-paint" viewBox="0 0 24 24"><path d="M13 21a9 9 0 1 1 8-10c.8 7-7 1-6 7q1 3-2 3Z"/><path d="M7 11h0m3-4h0m5 .5h0" stroke-width="3"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 1 1 10 0v3M12 15v2"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6 18.8a5.4 5.4 0 0 1-.6-10.6 7 7 0 0 1 13.3 1.1 4.8 4.8 0 0 1-.8 9.5H6Z"/><path d="m9 12.9 2 2.1 4.4-4.4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M3.5 5v5h5M4.2 9.3A8.7 8.7 0 1 1 4 15.6M12 7.3v5l3.1 1.8"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.8 2.1C13 12 12 12.2 12 13.5M12 16.8v.2" stroke-width="1.95"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
@@ -16,7 +31,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/></symbol>
     <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/><path d="M12 10v6M9 13h6"/></symbol>
-    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6.5 3h7l4 4v13a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13.5 3v4h4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2.8h8.1l5.2 5.3v11.2c0 1-.8 1.9-1.9 1.9H6.5a1.8 1.8 0 0 1-1.8-1.9V4.7A1.9 1.9 0 0 1 6 2.8Z"/><path d="M13.8 3.2v4.2c0 .6.4 1 1 1H19M8.5 12.2h7M8.5 16H14"/></symbol>
     <symbol id="i-mind" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><path d="M8.5 12h3M11.5 6.5v11M11.5 6.5h8M11.5 12h8M11.5 17.5h8"/></symbol>
     <symbol id="i-flow" viewBox="0 0 24 24"><rect x="3" y="3.5" width="8" height="5.5" rx="1"/><rect x="13" y="15" width="8" height="5.5" rx="1"/><path d="M7 9v8.8h6"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12.5" rx="1.5"/><path d="M3 9h18M9 4v12.5M3 20h5M11 20h4"/></symbol>
@@ -73,5 +88,17 @@
     <symbol id="i-push" viewBox="0 0 24 24"><path d="M12 20V9M7 13.5l5-5 5 5M5 4h14"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-books" viewBox="0 0 24 24"><path d="M3.2 4v16M7 4v16m3.8-14v14M15 4l5 15.5M16.2 8l2.5-.8M19 17.2l2.2-.7"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="m9.4 4 .6-2h4l.6 2 1.9.9 2-.8 2.8 3-1 1.9.7 2 1.6.8-.5 3.9-2 .4-1.3 1.7.3 2.2-3.6 1.8-1.5-1.5h-3.7l-1.5 1.5L5.2 20l.3-2.2-1.3-1.7-2-.4-.5-3.9L3.3 11l.7-2-1-1.9 2.8-3 2 .8Z" transform="translate(.3 .4) scale(.95)"/><circle cx="12" cy="12" r="3.3"/></symbol>
+    <symbol id="i-cloud-ok" viewBox="0 0 24 24"><path d="M6 18.8a5.4 5.4 0 0 1-.6-10.6 7 7 0 0 1 13.3 1.1 4.8 4.8 0 0 1-.8 9.5H6Z"/><path d="m9 12.9 2 2.1 4.4-4.4"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.4" y="5.1" width="17.2" height="15.5" rx="2.6"/><path d="M7.6 3v4m8.8-4v4m-12.6 3h16.4"/></symbol>
+    <symbol id="i-bold" viewBox="0 0 24 24"><path d="M6.6 12h7a3.7 3.7 0 1 0 0-7.4h-7v14.8h7.7a3.7 3.7 0 1 0 0-7.4" stroke-width="2.65"/></symbol>
+    <symbol id="i-italic" viewBox="0 0 24 24"><path d="M10 5h9M5 19h9m.6-14-5.2 14" stroke-width="2.1"/></symbol>
+    <symbol id="i-strike" viewBox="0 0 24 24"><path d="M17.2 7c-1.7-4.3-10.7-3.6-10.7.5 0 2.4 2.6 3.3 5.5 4.5s5.6 1.8 5.6 4.6c0 4.1-9.8 4.6-11.6.1M3.5 12h17" stroke-width="1.9"/></symbol>
+    <symbol id="i-high" viewBox="0 0 24 24"><path d="m4.5 14 5.6 5.5L21 8.2 15.5 3 4.5 14Zm3.7-3.7 5.6 5.4m-8 .3-3.6 4h4.9l1.1-1.6M13.5 21h7"/></symbol>
+    <symbol id="i-dotmenu" viewBox="0 0 24 24"><path stroke-width="3.5" d="M4.5 12h0m7.5 0h0m7.5 0h0"/></symbol>
+    <symbol id="i-checklist" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="3.3"/><path d="m7.6 12.4 3.1 3.1 5.9-6.4"/></symbol>
+    <symbol id="i-outline2" viewBox="0 0 24 24"><path d="M3 5h18M9 12h12M9 19h12M3 12h0m0 7h0" stroke-width="2"/></symbol>
+    <symbol id="i-tick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m8 12.4 2.6 2.6 5.4-5.6"/></symbol>
   </svg>
 </template>

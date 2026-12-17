@@ -1,3 +1,4 @@
+import { FOLDER_FILE, parseFolderStyles, type FolderStyles } from "../lib/folderStyle";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import { api, type TreeNode } from "../lib/api";
@@ -39,10 +40,13 @@ export const useMobile = defineStore("mobile", () => {
   const order = ref<CustomOrder>({});
   /** 跟随电脑上的排序方式（`.ttnote/config/sort.json`） */
   const sort = ref<SortConfig>(DEFAULT_SORT);
+  const folderStyles = ref<FolderStyles>({});
   const favorites = ref<string[]>([]);
   const meta = ref<Record<string, VaultMeta>>({});
   const reader = ref<ReaderPrefs>({ ...DEFAULT_READER });
   const recent = ref<Record<string, RecentOpen[]>>({});
+  /** 最近看过的笔记的首张本地插图。只在内存中复用，回到文件页时无需再次读取正文。 */
+  const recentImage = ref<{ path: string; src: string } | null>(null);
   const RECENT_LIMIT = 50;
   const sync = reactive({
     state: "never" as SyncState,
@@ -103,16 +107,18 @@ export const useMobile = defineStore("mobile", () => {
   async function loadTree() {
     const dir = root.value;
     if (!dir) return;
-    const [scan, ord, favs, sortRaw] = await Promise.all([
+    const [scan, ord, favs, sortRaw, styles] = await Promise.all([
       api.scanVault(dir),
       readJson<CustomOrder>(dir, "order.json", {}),
       readJson<string[]>(dir, "favorites.json", []),
       api.readConfig(dir, "sort.json").catch(() => null),
+      readJson<unknown>(dir, FOLDER_FILE, {}),
     ]);
     if (dir !== root.value) return;
     if (scan.warning) console.warn("读取文件时间记录失败", scan.warning);
     tree.value = scan.nodes;
     order.value = ord;
+    folderStyles.value = parseFolderStyles(styles);
     favorites.value = Array.isArray(favs) ? favs : [];
     sort.value = parseSortConfig(sortRaw) ?? DEFAULT_SORT;
   }
@@ -124,8 +130,10 @@ export const useMobile = defineStore("mobile", () => {
   /** 打开当前笔记库；下载过的库顺带检查一次云端更新（不等它结束） */
   async function openCurrent() {
     const id = currentId.value;
+    recentImage.value = null;
     tree.value = [];
     order.value = {};
+    folderStyles.value = {};
     sort.value = DEFAULT_SORT;
     favorites.value = [];
     root.value = id ? await mobileApi.vaultRoot(id) : null;
@@ -244,7 +252,7 @@ export const useMobile = defineStore("mobile", () => {
   }
 
   return {
-    vaults, currentId, root, tree, order, sort, favorites, meta, reader, recent, sync, current, homePage,
+    vaults, currentId, root, tree, order, sort, folderStyles, favorites, meta, reader, recent, recentImage, sync, current, homePage,
     init, loadTree, runSync, confirmHeld, selectVault, addVault, updateVault, removeVault, skipWelcome, setReader, rememberOpen,
   };
 });

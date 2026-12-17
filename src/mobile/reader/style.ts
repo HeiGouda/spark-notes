@@ -18,10 +18,10 @@ export interface ReaderPalette {
 
 /** 配色取自 tokens.css 的五套主题，正文底色和字色沿用以前阅读页的值 */
 export const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
-  浅色: { bg: "#ffffff", fg: "#222222", fg2: "#454C5C", muted: "#7A8191", line: "#E1E4EA", lineStrong: "#CDD2DB", chrome: "#F3F4F7", hover: "rgba(30, 35, 48, .06)", accent: "#3446A8", accentSoft: "#E9ECF9", dark: false },
+  浅色: { bg: "#ffffff", fg: "#212226", fg2: "#34363b", muted: "#686b74", line: "#e8e9ed", lineStrong: "#dadce2", chrome: "#fafafb", hover: "#f2f3f5", accent: "#25272a", accentSoft: "#e8e9ec", dark: false },
   纸张: { bg: "#f3ead7", fg: "#3a3126", fg2: "#554D42", muted: "#8A8072", line: "#DFD5C3", lineStrong: "#CCBEA7", chrome: "#ECE4D4", hover: "rgba(70, 50, 20, .07)", accent: "#A0452B", accentSoft: "#EFDCCB", dark: false },
   护眼: { bg: "#d7e6cf", fg: "#243024", fg2: "#3F4E43", muted: "#6E7D71", line: "#C2D4BB", lineStrong: "#B7C8B1", chrome: "#CADBC2", hover: "rgba(30, 60, 35, .07)", accent: "#2E6B4A", accentSoft: "#C6DCC6", dark: false },
-  夜读: { bg: "#1b1c1e", fg: "#e4e4e4", fg2: "#B3B8C3", muted: "#80868F", line: "#2C2E33", lineStrong: "#3A3D44", chrome: "#232428", hover: "rgba(255, 255, 255, .06)", accent: "#D9A55B", accentSoft: "rgba(217, 165, 91, .14)", dark: true },
+  夜读: { bg: "#1e3028", fg: "#e2ede7", fg2: "#d4e3de", muted: "#a9bbb2", line: "#34483f", lineStrong: "#456155", chrome: "#233930", hover: "#223e32", accent: "#96d6b5", accentSoft: "#2a483c", dark: true },
   纯黑: { bg: "#000000", fg: "#d0d0d0", fg2: "#B8B8BE", muted: "#7A7A82", line: "#1E1E22", lineStrong: "#2C2C32", chrome: "#0D0D0F", hover: "rgba(255, 255, 255, .06)", accent: "#D9A55B", accentSoft: "rgba(217, 165, 91, .14)", dark: true },
 };
 

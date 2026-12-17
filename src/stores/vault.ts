@@ -1,3 +1,4 @@
+import { FOLDER_FILE, parseFolderStyles, type FolderStyles, type FolderStyle } from "../lib/folderStyle";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { ask, open } from "@tauri-apps/plugin-dialog";
@@ -44,7 +45,47 @@ export const useVaultStore = defineStore("vault", () => {
   const sortDesc = ref(false);
   /** 自定义排序（`.ttnote/config/order.json`，随笔记库同步）：文件夹相对路径 → 子项名称顺序 */
   const customOrder = ref<CustomOrder>({});
-  /** 收藏（`.ttnote/config/favorites.json`，随笔记库同步），保持用户排列的顺序 */
+  /** 按笔记库相对路径保存，可通过同步分发到只读端。 */
+  const folderStyles = ref<FolderStyles>({});
+  async function loadFolderStyles(path: string) {
+    try {
+      const raw = await api.readConfig(path, FOLDER_FILE);
+      return parseFolderStyles(raw ? JSON.parse(raw) : {});
+    } catch (e) {
+      notice().report("读取文件夹外观失败", e);
+      return {};
+    }
+  }
+
+  async function saveStyles(next: FolderStyles) {
+    if (!root.value) return;
+    const previous = folderStyles.value;
+    folderStyles.value = next;
+    const applied = folderStyles.value;
+    try {
+      await api.writeConfig(root.value, FOLDER_FILE, JSON.stringify(next, null, 2) + "\n");
+    } catch (e) {
+      if (folderStyles.value === applied) folderStyles.value = previous;
+      notice().report("保存文件夹外观失败", e);
+    }
+  }
+
+  function setFolderStyle(path: string, style: FolderStyle | null) {
+    const next = { ...folderStyles.value };
+    if (style) next[path] = style;
+    else delete next[path];
+    return saveStyles(next);
+  }
+
+  function relocateStyles(from: string, to?: string) {
+    const entries = Object.entries(folderStyles.value);
+    if (!entries.some(([path]) => isWithin(path, from))) return;
+    void saveStyles(Object.fromEntries(entries
+      .filter(([path]) => to !== undefined || !isWithin(path, from))
+      .map(([path, value]) => [to ? remapPath(path, from, to) : path, value])));
+  }
+
+  /** 收藏按用户排列的顺序保存。 */
   const favoriteList = ref<string[]>([]);
   const favorites = computed(() => new Set(favoriteList.value));
   /** 文件树中隐藏的项（本机设置，不随笔记库同步），按隐藏的先后排列 */
@@ -150,9 +191,10 @@ export const useVaultStore = defineStore("vault", () => {
   async function reloadConfig(): Promise<void> {
     const path = root.value;
     if (!path) return;
-    const [order, favs, sortRaw] = await Promise.all([
+    const [order, favs, styles, sortRaw] = await Promise.all([
       loadOrder(path),
       loadFavorites(path),
+      loadFolderStyles(path),
       api.readConfig(path, SORT_FILE).catch((e) => {
         notice().report("读取排序方式失败", e);
         return null;
@@ -161,6 +203,7 @@ export const useVaultStore = defineStore("vault", () => {
     if (root.value !== path) return;
     customOrder.value = order;
     favoriteList.value = favs;
+    folderStyles.value = styles;
     const sort = parseSortConfig(sortRaw);
     if (sort) {
       sortKey.value = sort.key;
@@ -240,6 +283,7 @@ export const useVaultStore = defineStore("vault", () => {
     hidden.value = Array.isArray(ui.hidden) ? ui.hidden.filter((p) => typeof p === "string") : [];
     customOrder.value = await loadOrder(path);
     favoriteList.value = await loadFavorites(path);
+    folderStyles.value = await loadFolderStyles(path);
     selected.value = null;
     renaming.value = null;
     loadError.value = null;
@@ -454,6 +498,7 @@ export const useVaultStore = defineStore("vault", () => {
     }
     if (selected.value) selected.value = remapPath(selected.value, from, to);
     if (hidden.value.some((p) => isWithin(p, from))) hidden.value = hidden.value.map((p) => remapPath(p, from, to));
+    relocateStyles(from, to);
     if (favoriteList.value.some((p) => isWithin(p, from))) {
       void setFavorites(favoriteList.value.map((p) => remapPath(p, from, to)));
     }
@@ -610,6 +655,7 @@ export const useVaultStore = defineStore("vault", () => {
       customOrder.value = { ...customOrder.value, [dir]: list.filter((x) => x !== baseName(path)) };
       void saveOrder();
     }
+    relocateStyles(path);
     if (favoriteList.value.some((p) => isWithin(p, path))) {
       void setFavorites(favoriteList.value.filter((p) => !isWithin(p, path)));
     }
@@ -660,6 +706,6 @@ export const useVaultStore = defineStore("vault", () => {
     root, tree, sortedTree, expanded, selected, renaming, sortKey, sortDesc, customOrder, favorites, loadError, switching, name,
     openVault, pickAndOpen, refresh, reloadConfig, appendToOrder, node, toggle, expand, collapseAll, reveal, targetDir,
     newNote, newDoc, newBook, createDocIn, newFolder, pickImages, addImageFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
-    favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
+    folderStyles, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
   };
 });

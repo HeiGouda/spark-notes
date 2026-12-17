@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
+import FolderDialog from "./FolderDialog.vue";
+import type { TreeNode } from "../lib/api";
 import TreeRows from "./TreeRows.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
-import { tipFor } from "../lib/commands";
+import { tipFor, shortcutOf, runCommand } from "../lib/commands";
+import { displayShortcut } from "../lib/shortcut";
 import { dirOf } from "../lib/api";
 import { clipboardFiles } from "../editor/attachments";
 import { scrollItemToCenter } from "../lib/deskShelf";
@@ -12,7 +15,7 @@ import { dragging, dropTarget, endDrag } from "../lib/treeDrag";
 import { useVaultStore } from "../stores/vault";
 import { useTabsStore } from "../stores/tabs";
 import { useContextMenuStore } from "../stores/contextMenu";
-import type { SortKey } from "../stores/settings";
+import { useSettingsStore, type SortKey } from "../stores/settings";
 import { useUiStore, type SidebarView } from "../stores/ui";
 import SearchView from "./SearchView.vue";
 import TagsView from "./TagsView.vue";
@@ -22,26 +25,24 @@ import ScmView from "./ScmView.vue";
 import ChatList from "./ChatList.vue";
 import { useGitStore } from "../stores/git";
 import { useWebdavStore } from "../stores/webdav";
-import { runCommand } from "../lib/commands";
 import { useNoticeStore } from "../stores/notice";
 
 const vault = useVaultStore();
+const styling = ref<TreeNode | null>(null);
+watch(() => vault.root, () => { styling.value = null; });
 const tabs = useTabsStore();
 const ui = useUiStore();
 const git = useGitStore();
+const settings = useSettingsStore();
 const webdav = useWebdavStore();
 
-const ALL_VIEWS: { id: SidebarView; title: string; icon: string }[] = [
-  { id: "files", title: "文件", icon: "folder" },
-  { id: "search", title: tipFor("搜索", "search.focus"), icon: "search" },
-  { id: "tags", title: "标签", icon: "tag" },
-  { id: "favorites", title: "收藏", icon: "star" },
-  { id: "outline", title: "大纲", icon: "outline" },
-  { id: "scm", title: "版本控制", icon: "git" },
-];
+const titles: Record<SidebarView, string> = {
+  files: "文件", search: "全文搜索", favorites: "我的收藏", tags: "标签",
+  outline: "大纲", scm: "版本控制", chat: "AI 对话",
+};
 /** 同步方式选了 WebDAV 时不显示版本控制 */
 const scmHidden = computed(() => webdav.mode === "webdav");
-const VIEWS = computed(() => ALL_VIEWS.filter((v) => v.id !== "scm" || !scmHidden.value));
+
 watch([scmHidden, () => ui.view], ([hidden, view]) => {
   if (hidden && view === "scm") ui.view = "files";
 }, { immediate: true });
@@ -52,8 +53,8 @@ function pickView(id: SidebarView) {
   else ui.view = id;
 }
 
-function openChat() {
-  runCommand("ai.chat").catch((e) => useNoticeStore().report("打开 AI 对话失败", e));
+function run(id: string) {
+  runCommand(id).catch((e) => useNoticeStore().report("执行命令失败", e));
 }
 
 const ctxMenu = useContextMenuStore();
@@ -87,13 +88,25 @@ function toggleSortMenu(e: MouseEvent) {
   sortAt.value = { x: r.left, y: r.bottom + 4 };
 }
 
+function closeOnEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  sortAt.value = null;
+  newAt.value = null;
+}
+
 function onSortOutside(e: MouseEvent) {
   const t = e.target as HTMLElement;
   if (sortAt.value && !t.closest(".sort-menu, .sort-btn")) sortAt.value = null;
   if (newAt.value && !t.closest(".new-menu, .new-btn")) newAt.value = null;
 }
-onMounted(() => document.addEventListener("mousedown", onSortOutside, true));
-onBeforeUnmount(() => document.removeEventListener("mousedown", onSortOutside, true));
+onMounted(() => {
+  document.addEventListener("mousedown", onSortOutside, true);
+  document.addEventListener("keydown", closeOnEscape, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("mousedown", onSortOutside, true);
+  document.removeEventListener("keydown", closeOnEscape, true);
+});
 
 function onBlankMenu(e: MouseEvent) {
   vault.selected = null;
@@ -111,7 +124,7 @@ function toggleNewMenu(e: MouseEvent) {
     return;
   }
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  newAt.value = { x: r.left, y: r.bottom + 4 };
+  newAt.value = { x: (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().left ?? r.left, y: r.bottom + 4 };
 }
 
 function onBlankClick(e: MouseEvent) {
@@ -190,20 +203,26 @@ watch(
 
 <template>
   <aside class="sidebar">
-    <nav class="views" aria-label="侧栏视图">
-      <button
-        v-for="v in VIEWS"
-        :key="v.id"
-        class="btn"
-        :class="{ 'is-active': ui.view === v.id }"
-        :title="v.title"
-        :disabled="!vault.root && v.id !== 'files'"
-        @click="pickView(v.id)"
-      >
-        <Icon :name="v.icon" />
-        <span v-if="v.id === 'scm' && git.badge" class="view-badge">{{ git.badge }}</span>
+    <nav v-if="ui.view === 'files'" class="views" aria-label="侧栏视图">
+      <div v-if="vault.root" class="side-create">
+        <button class="write" :title="tipFor('新建笔记', 'file.newNote')" @click="run('file.newNote')"><Icon name="plus" />新建笔记</button>
+        <button class="new-btn" title="更多新建方式" aria-label="更多新建方式" :aria-expanded="!!newAt" @click="toggleNewMenu"><Icon name="down" sm /></button>
+      </div>
+      <button v-if="vault.root" class="search-entry" :title="tipFor('全文搜索', 'search.focus')" @click="pickView('search')">
+        <Icon name="search" /><span>搜索笔记</span><kbd>{{ displayShortcut(shortcutOf("search.focus")) }}</kbd>
       </button>
+      <div class="quick-views">
+        <button v-if="vault.root" class="row" @click="pickView('favorites')"><Icon name="star" />我的收藏</button>
+        <button v-if="vault.root" class="row" @click="pickView('tags')"><Icon name="tag" />标签</button>
+        <button v-else class="row" @click="run('file.switchVault')"><Icon name="folder" />笔记库</button>
+        <button class="row" :title="tipFor('打开书架', 'shelf.toggle')" @click="run('shelf.toggle')"><Icon name="books" />书架</button>
+      </div>
     </nav>
+    <div v-else class="view-head">
+      <button class="btn" title="返回文件" @click="pickView('files')"><Icon name="left" /></button>
+      <strong>{{ titles[ui.view] }}</strong>
+      <button v-if="ui.view !== 'search'" class="btn" :title="tipFor('全文搜索', 'search.focus')" :disabled="!vault.root" @click="pickView('search')"><Icon name="search" /></button>
+    </div>
     <template v-if="ui.view === 'chat'"><ChatList /></template>
     <template v-else-if="vault.root && ui.view === 'search'"><SearchView /></template>
     <template v-else-if="vault.root && ui.view === 'tags'"><TagsView /></template>
@@ -212,8 +231,7 @@ watch(
     <template v-else-if="vault.root && ui.view === 'scm' && !scmHidden"><ScmView /></template>
     <template v-else-if="vault.root">
       <div class="tree-head">
-        <span class="vault" :title="vault.root">{{ vault.name }}</span>
-        <button class="btn new-btn" :class="{ 'is-active': newAt }" title="新建笔记、思维导图、流程图或文件夹" @click="toggleNewMenu"><Icon name="file-plus" sm /></button>
+        <button class="vault" :title="vault.root + ' · 切换笔记库'" @click="run('file.switchVault')"><Icon name="down" sm /><span>{{ vault.name }}</span></button>
         <button class="btn" :title="tipFor('新建文件夹', 'file.newFolder')" @click="vault.newFolder()"><Icon name="folder-plus" sm /></button>
         <button class="btn sort-btn" :class="{ 'is-active': sortAt }" title="排序方式" @click="toggleSortMenu"><Icon name="sort" sm /></button>
         <button class="btn" title="全部折叠" @click="vault.collapseAll()"><Icon name="collapse" sm /></button>
@@ -228,20 +246,22 @@ watch(
         @drop="onBlankDrop"
         @paste="onTreePaste"
       >
-        <TreeRows :nodes="vault.sortedTree" :depth="0" />
+        <TreeRows :nodes="vault.sortedTree" :depth="0" @appearance="styling = $event" />
       </ul>
     </template>
-    <div v-else class="side-empty">
-      <span>尚未打开笔记库</span>
-      <button class="plain-btn" @click="vault.pickAndOpen()">打开文件夹</button>
-    </div>
     <div v-if="vault.loadError && ui.view !== 'chat'" class="side-error">{{ vault.loadError }}</div>
     <div class="side-foot">
-      <button class="row" :class="{ 'is-active': ui.view === 'chat' }" type="button" :title="tipFor('AI 对话', 'ai.chat')" @click="openChat()">
+      <button class="row" :class="{ 'is-active': ui.view === 'chat' }" type="button" :title="tipFor('AI 对话', 'ai.chat')" @click="run('ai.chat')">
         <Icon name="sparkle" /><span class="name">AI 对话</span>
       </button>
+      <button v-if="tabs.active && (!settings.toolbarVisible || tabs.active.kind !== 'note' || ui.mainView === 'chat')" class="btn" title="笔记大纲" :class="{ 'is-active': ui.view === 'outline' }" @click="pickView(ui.view === 'outline' ? 'files' : 'outline')"><Icon name="outline2" /></button>
+      <button v-if="vault.root && !scmHidden" class="btn" title="版本控制" :class="{ 'is-active': ui.view === 'scm' }" @click="pickView(ui.view === 'scm' ? 'files' : 'scm')">
+        <Icon name="git" /><span v-if="git.badge" class="view-badge">{{ git.badge }}</span>
+      </button>
+      <button class="btn" :title="tipFor('设置', 'app.settings')" @click="run('app.settings')"><Icon name="gear" /></button>
     </div>
     <MenuList v-if="sortAt" class="sort-menu" :items="sortItems()" :at="sortAt" @done="sortAt = null" />
     <MenuList v-if="newAt" class="new-menu" :items="newItems()" :at="newAt" @done="newAt = null" />
   </aside>
+  <FolderDialog v-if="styling" :node="styling" @close="styling = null" />
 </template>

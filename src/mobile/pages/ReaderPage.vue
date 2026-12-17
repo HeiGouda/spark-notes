@@ -58,11 +58,19 @@ onMounted(async () => {
   if (!root) return;
   try {
     const { content } = await api.readNote(root, props.path);
+    let firstImage = "";
     doc.value = renderNote(content, {
       path: props.path,
       notes: notes.value.map((n) => n.path),
-      resolveAsset: (rel) => convertFileSrc(`${root}/${rel}`),
+      resolveAsset: (rel) => {
+        const src = convertFileSrc(`${root}/${rel}`);
+        firstImage ||= src;
+        return src;
+      },
     });
+    if (store.root === root && store.currentId && store.recent[store.currentId]?.[0]?.path === props.path) {
+      store.recentImage = firstImage ? { path: props.path, src: firstImage } : null;
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
     return;
@@ -140,18 +148,20 @@ watch(
 <template>
   <div class="page bare">
     <div class="top read-top">
-      <button class="ib" @click="back()"><Icon name="back" /></button>
-      <h1>{{ title }}</h1>
-      <button class="ib" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>
+      <button class="ib" aria-label="返回" @click="back()"><Icon name="back" /></button>
+      <span class="read-location">{{ folderLabel(path) }}</span>
+      <button class="ib ask" title="问 AI" @click="open({ t: 'ai' })"><Icon name="spark" /></button>
       <button class="ib" title="大纲" :disabled="!doc?.headings.length" @click="open({ t: 'outline' })"><Icon name="outline" /></button>
       <button class="ib" title="阅读设置" @click="open({ t: 'readset' })"><Icon name="aa" /></button>
     </div>
-    <div ref="scrollEl" class="scroll">
+    <div ref="scrollEl" class="scroll note-scroll">
       <div v-if="error" class="m-empty">{{ error }}</div>
       <article v-else-if="doc" class="read">
+        <h1 class="note-name">{{ title }}</h1>
         <div class="read-meta">
-          <span>{{ folderLabel(path) }}<template v-if="modified"> · {{ timeLabel(modified) }}</template></span>
-          <span v-for="t in doc.tags" :key="t" class="tag">#{{ t }}</span>
+          <span v-if="modified" class="read-stamp"><Icon name="calendar" :size="15" />{{ timeLabel(modified) }}</span>
+          <span v-for="t in doc.tags" :key="t" class="tag"># {{ t }}</span>
+          <span class="read-stamp readonly"><Icon name="lock" :size="14" />只读</span>
         </div>
         <div ref="bodyEl" class="read-body" @click="onClick" v-html="doc.html"></div>
         <section class="backlinks">
@@ -181,9 +191,12 @@ watch(
         <div class="mask" @click="close()"></div>
         <div class="sheet">
           <div class="grab"></div>
-          <h2>阅读设置</h2>
+          <div class="sheet-head">
+            <h2>阅读设置</h2>
+            <button class="ib" aria-label="关闭阅读设置" @click="close()"><Icon name="x" :size="19" /></button>
+          </div>
           <ReaderSettings />
-          <p class="hint" style="padding: 0 16px">和“我的”页里的设置是同一份</p>
+          <div class="sheet-done"><button class="btn pri block" @click="close()">完成</button></div>
         </div>
       </div>
     </template>

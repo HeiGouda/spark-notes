@@ -146,6 +146,8 @@ export const useReadingStore = defineStore("reading", () => {
     return list;
   });
   const vaultId = computed(() => resolveShelfVault(chosenVault.value, vaultIds.value, vault.root));
+  const resume = computed(() => sortDeskBooks(books.value, openedAt.value, "recent")
+    .find((book) => openedAt.value[book.id] || progress.value[book.id] > 0));
   const shown = computed(() => sortDeskBooks(books.value, openedAt.value, sort.value));
   const activeBook = computed(() => bookTabs.value.find((t) => t.id === activeBookId.value) ?? null);
   const onCloud = computed(() => new Set(cloud.value.filter((b) => b.localId).map((b) => b.localId as string)));
@@ -766,7 +768,7 @@ export const useReadingStore = defineStore("reading", () => {
 
   return {
     chosenVault, remoteDir, sort, size, leading, margin, font, readerTheme, books, progress, covers, cloud, cloudError, cloudLoaded, blockReason,
-    downloads, uploads, pane, bookTabs, activeBookId, showingBook, activeBook, shown, vaultId, vaultIds, onCloud, readStatus, bridge,
+    downloads, uploads, pane, bookTabs, activeBookId, showingBook, activeBook, shown, resume, vaultId, vaultIds, onCloud, readStatus, bridge,
     confirmAsk, conflictAsk, access,
     init, refreshLocal, refreshCloud, refreshAccess, ensureCovers, importPaths, importFiles, upload, download,
     removeLocal, removeDownload, deleteCloud, openBook, closeBook, showNotes, notePoint, pushOpen,

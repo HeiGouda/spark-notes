@@ -180,6 +180,9 @@ class SecretPlugin(private val activity: Activity) : Plugin(activity) {
     val args = invoke.parseArgs(BarsArgs::class.java)
     activity.runOnUiThread {
       val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+      activity.findViewById<android.view.View>(android.R.id.content).setBackgroundColor(
+        android.graphics.Color.parseColor(if (args.light) "#ffffff" else "#1e3028")
+      )
       controller.isAppearanceLightStatusBars = args.light
       controller.isAppearanceLightNavigationBars = args.light
     }

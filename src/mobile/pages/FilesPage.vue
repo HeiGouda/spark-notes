@@ -1,24 +1,56 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import type { TreeNode } from "../../lib/api";
+import type { SortConfig } from "../../lib/treeSort";
 import Icon from "../Icon.vue";
+import FolderStamp from "../../components/FolderStamp.vue";
+import { styleOf } from "../../lib/folderStyle";
 import StatusLine from "../StatusLine.vue";
 import { DOC_TAG, docKind, fileNameClass, isImagePath, type DocKind } from "../../lib/doctype";
 import type { IconName } from "../icons";
-import { favoriteNotes, folderItems, folderLabel, timeLabel } from "../browse";
+import { favoriteNotes, folderItems, folderLabel, recentOpened, timeLabel } from "../browse";
 import { useMobile } from "../store";
 import { addBackInterceptor, back, go, open, openDoc, toast } from "../nav";
 import { askWithCheck } from "../dialog";
 import { mobileApi } from "../api";
-import { onBeforeUnmount } from "vue";
 
 const props = defineProps<{ path: string }>();
 const store = useMobile();
 
 const synced = computed(() => (store.currentId ? (store.meta[store.currentId]?.lastSyncMs ?? 0) > 0 : false));
-const items = computed(() => folderItems(store.tree, props.path, store.order, store.sort));
+const filter = ref<"all" | "star">("all");
+const sorting = ref(false);
+// 本次浏览可临时排序，不改动从电脑同步的排序配置。
+const sorts: { label: string; config?: SortConfig }[] = [
+  { label: "跟随电脑" },
+  { label: "按名称", config: { key: "name", desc: false } },
+  { label: "最近修改", config: { key: "modified", desc: true } },
+  { label: "最近创建", config: { key: "created", desc: true } },
+];
+const sortIndex = ref(0);
+const items = computed(() => folderItems(store.tree, props.path, store.order, sorts[sortIndex.value].config ?? store.sort));
 const favs = computed(() => (props.path ? [] : favoriteNotes(store.tree, store.favorites)));
 const favSet = computed(() => new Set(store.favorites));
+const showingFavorites = computed(() => !props.path && filter.value === "star");
+const visible = computed(() => showingFavorites.value ? favs.value : items.value);
+const latest = computed(() => {
+  if (props.path || !store.currentId) return;
+  const recent = store.recent[store.currentId];
+  return recent?.length ? recentOpened(store.tree, recent)[0] : undefined;
+});
+const recentCover = computed(() => {
+  const path = latest.value?.node.path;
+  if (!path || !store.root) return "";
+  if (isImagePath(path)) return convertFileSrc(`${store.root}/${path}`);
+  return store.recentImage?.path === path ? store.recentImage.src : "";
+});
+const coverFailed = ref(false);
+watch(recentCover, () => { coverFailed.value = false; });
+watch(() => store.currentId, () => {
+  filter.value = "all";
+  sortIndex.value = 0;
+});
 const title = computed(() => props.path.slice(props.path.lastIndexOf("/") + 1));
 const crumbs = computed(() => [store.current?.name ?? "", ...props.path.split("/").slice(0, -1)].join(" / "));
 
@@ -72,11 +104,18 @@ function holdEnd() {
   clearTimeout(holdTimer);
 }
 const removeBack = addBackInterceptor(() => {
+  if (sorting.value) {
+    sorting.value = false;
+    return true;
+  }
   if (!menu.value) return false;
   menu.value = null;
   return true;
 });
-onBeforeUnmount(removeBack);
+onBeforeUnmount(() => {
+  holdEnd();
+  removeBack();
+});
 
 function kindLabel(n: TreeNode): string {
   if (n.book) return "表格簿";
@@ -130,22 +169,24 @@ function onTouchEnd() {
 </script>
 
 <template>
-  <div class="page">
-    <div class="top">
+  <div class="page files-page">
+    <div class="top" :class="{ 'main-top': !path }">
       <template v-if="path">
-        <button class="ib" @click="back()"><Icon name="back" /></button>
+        <button class="ib" aria-label="返回上级文件夹" @click="back()"><Icon name="back" /></button>
         <h1>{{ title }}<small>{{ crumbs }}</small></h1>
       </template>
       <template v-else-if="store.current">
         <button class="libsw" @click="open({ t: 'libs' })">
+          <img src="/spark.svg" width="32" height="32" alt="" />
           <span>{{ store.current.name }}</span><Icon name="down" :size="18" />
         </button>
         <span class="grow"></span>
-        <button class="ib" title="最近打开" @click="go({ p: 'recent' })"><Icon name="recent" /></button>
+        <span v-if="store.sync.state === 'ok'" class="synced"><Icon name="synced" :size="20" />已同步</span>
+        <button v-if="!latest" class="ib" title="最近打开" @click="go({ p: 'recent' })"><Icon name="recent" /></button>
       </template>
       <h1 v-else>绑定 WebDAV</h1>
     </div>
-    <StatusLine v-if="store.current" />
+    <StatusLine v-if="store.current && (path || store.sync.state !== 'ok')" />
     <div
       ref="scroller"
       class="scroll"
@@ -166,7 +207,7 @@ function onTouchEnd() {
       </div>
       <template v-else>
       <button v-if="!path" class="search-box" @click="go({ p: 'search' })">
-        <Icon name="search" :size="18" />搜索 {{ store.current.name }}
+        <Icon name="search" :size="21" />搜索笔记、正文或标签
       </button>
       <div v-if="!synced" class="m-empty">
         <Icon name="cloud" :size="44" />
@@ -176,39 +217,56 @@ function onTouchEnd() {
         </p>
       </div>
       <template v-else>
-        <template v-if="favs.length">
-          <div class="sec">收藏</div>
-          <button v-for="n in favs" :key="'fav-' + n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
-            <span class="ic"><Icon :name="iconOf(n)" :size="20" /></span>
-            <span class="main">
-              <div class="name" :class="nameClass(n)">{{ n.name }}<span v-if="DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
-              <div class="sub">{{ folderLabel(n.path) }} · {{ timeLabel(n.modifiedMs) }}</div>
-            </span>
-            <span class="end star"><Icon name="star" :size="14" /></span>
+        <template v-if="latest">
+          <div class="section-head">
+            <h2>最近打开</h2>
+            <button title="全部最近打开的文件" @click="go({ p: 'recent' })">全部<Icon name="chev" :size="16" /></button>
+          </div>
+          <button class="recent-card" @click="openDoc(latest.node.path)">
+            <img v-if="recentCover && !coverFailed" :src="recentCover" alt="" decoding="async" @error="coverFailed = true" />
+            <img v-else src="../erhai.png" class="scenery" alt="" />
+            <b>{{ latest.node.name }}</b>
+            <small><span>{{ folderLabel(latest.node.path) }}</span> · {{ timeLabel(latest.openedAt) }}</small>
           </button>
-          <div class="sec">全部</div>
         </template>
-        <button v-for="n in items" :key="n.path" class="row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
-          <span class="ic"><Icon :name="isFolder(n) ? 'folder' : iconOf(n)" :size="20" /></span>
+        <div v-if="!path" class="file-filters">
+          <button :aria-pressed="!showingFavorites" @click="filter = 'all'">全部文件</button>
+          <button :aria-pressed="showingFavorites" @click="filter = 'star'">收藏</button>
+          <button v-if="!showingFavorites" class="ib" title="文件排序" @click="sorting = true"><Icon name="sort" /></button>
+        </div>
+        <button v-for="n in visible" :key="n.path" class="row file-row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
+          <FolderStamp v-if="isFolder(n)" :appearance="styleOf(store.folderStyles, n.path)" />
+          <span v-else class="ic"><Icon :name="iconOf(n)" :size="20" /></span>
           <span class="main">
             <div class="name" :class="nameClass(n)">{{ n.name }}<span v-if="!n.isDir && DOC_TAG[kindOf(n)]" class="badge">{{ DOC_TAG[kindOf(n)] }}</span></div>
-            <div class="sub">{{ isFolder(n) ? `${n.children.length} 项` : n.book ? `${n.children.length} 张表 · ${timeLabel(n.modifiedMs)}` : timeLabel(n.modifiedMs) }}</div>
+            <div v-if="!isFolder(n)" class="sub"><template v-if="showingFavorites">{{ folderLabel(n.path) }} · </template><template v-if="n.book">{{ n.children.length }} 张表 · </template>{{ timeLabel(n.modifiedMs) }}</div>
           </span>
           <span class="end">
-            <Icon v-if="isFolder(n)" name="chev" :size="18" />
+            <template v-if="isFolder(n)">{{ n.children.length }} 项 <Icon name="chev" :size="18" /></template>
             <span v-else-if="favSet.has(n.path)" class="star"><Icon name="star" :size="14" /></span>
           </span>
         </button>
-        <div v-if="!items.length" class="m-empty">{{ path ? "这个文件夹是空的" : "云端目录里还没有笔记" }}</div>
+        <div v-if="!visible.length" class="m-empty">{{ showingFavorites ? "在电脑上收藏笔记后，同步到这里查看" : path ? "这个文件夹是空的" : "云端目录里还没有笔记" }}</div>
       </template>
       </template>
+    </div>
+    <div v-if="sorting" class="m-ovl">
+      <div class="mask" @click="sorting = false"></div>
+      <div class="sheet">
+        <div class="grab"></div>
+        <h2>当前目录排序</h2>
+        <button v-for="(s, i) in sorts" :key="s.label" class="row" :aria-pressed="i === sortIndex" @click="sortIndex = i; sorting = false">
+          <span class="main">{{ s.label }}</span><Icon v-if="i === sortIndex" name="check" :size="18" />
+        </button>
+      </div>
     </div>
     <div v-if="menu" class="m-ovl">
       <div class="mask" @click="menu = null"></div>
       <div class="sheet">
         <div class="grab"></div>
         <div class="row" style="border: 0">
-          <span class="ic"><Icon :name="isFolder(menu) ? 'folder' : iconOf(menu)" :size="20" /></span>
+          <FolderStamp v-if="isFolder(menu)" :appearance="styleOf(store.folderStyles, menu.path)" />
+          <span v-else class="ic"><Icon :name="iconOf(menu)" :size="20" /></span>
           <span class="main">
             <div class="name" :class="nameClass(menu)">{{ menu.name }}</div>
             <div class="sub">{{ kindLabel(menu) }} · {{ folderLabel(menu.path) }}</div>

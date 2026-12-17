@@ -1,11 +1,17 @@
-/** 图标路径与 prototype/mobile.html 一致 */
+/** 手机端图标统一使用 24 格、圆角描边。 */
 export const ICONS = {
-  back: '<path d="M15 5l-7 7 7 7"/>',
+  back: '<path d="M20 12H4m7 7-7-7 7-7"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M7.5 3v4m9-4v4M4 10h16"/>',
+  synced: '<path d="M6 18.8a5.4 5.4 0 0 1-.6-10.6 7 7 0 0 1 13.3 1.1 4.8 4.8 0 0 1-.8 9.5H6Z"/><path d="m9 12.9 2 2.1 4.4-4.4"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="12" rx="2"/><path d="M15.5 8V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2H8"/>',
+  shelf: '<path d="M2.4 5.2Q7 3.6 12 6.6q5-3 9.6-1.4v14.1Q16.8 17.6 12 20q-5-2.4-9.6-.7ZM12 6.6V20"/>',
+  directory: '<g stroke="none"><path fill="currentColor" d="M1 6a2.5 2.5 0 0 1 2.5-2.5H9c1.6 0 2.3 2.5 3.8 2.5h7.5A2.7 2.7 0 0 1 23 8.7v8.7H1Z"/><rect x="3.2" y="7.2" width="17.6" height="6" rx="1" fill="white" opacity=".75"/><path d="M.7 10.7a2 2 0 0 1 2-2.3h18.6a2 2 0 0 1 2 2.3l-1 7.7a2.3 2.3 0 0 1-2.4 2H4a2.3 2.3 0 0 1-2.4-2Z" fill="currentColor"/></g>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   down: '<path d="M7 10l5 5 5-5"/>',
-  folder: '<path d="M3 6.5h6l2 2h10v10H3z"/>',
+  folder: '<path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2.5 2.5H19A2.5 2.5 0 0 1 21.5 9v8.5A2.5 2.5 0 0 1 19 20H5.5A2.5 2.5 0 0 1 3 17.5Z"/>',
   book: '<rect x="3.5" y="5" width="17" height="11.5" rx="1.5"/><path d="M3.5 9.5h17M9 5v11.5M4 20h5M12 20h4"/>',
-  note: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/>',
+  note: '<path d="M6.5 2.8h7.6l5.2 5.3v11.2c0 1-.8 1.9-1.9 1.9H6.5a1.8 1.8 0 0 1-1.8-1.9V4.7a1.9 1.9 0 0 1 1.8-1.9Z"/><path d="M13.8 3.2v4.2c0 .6.4 1 1 1H19M8.5 12.2h7M8.5 16H14"/>',
   mind: '<circle cx="6.5" cy="12" r="2.5"/><path d="M9 12h3.5M12.5 12l3.5-5M12.5 12l3.5 5M12.5 12H17"/><circle cx="17.5" cy="6.5" r="1.4"/><circle cx="17.5" cy="17.5" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/>',
   flow: '<rect x="8" y="2.5" width="8" height="5" rx="1"/><path d="M12 7.5v3.5"/><path d="M12 11l4 3-4 3-4-3z"/><path d="M12 17v4"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 17l-5.2 2.7 1-5.9-4.3-4.1 5.9-.8z"/>',

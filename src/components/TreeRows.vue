@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import FolderStamp from "./FolderStamp.vue";
+import { styleOf } from "../lib/folderStyle";
 import Icon from "./Icon.vue";
 import type { MenuEntry } from "./MenuList.vue";
 import { dirOf, isWithin, type TreeNode } from "../lib/api";
@@ -17,6 +19,7 @@ import { bookOf } from "../lib/book";
 import { useMindGenStore } from "../stores/mindGen";
 
 defineProps<{ nodes: TreeNode[]; depth: number }>();
+const emit = defineEmits<{ appearance: [node: TreeNode] }>();
 const vault = useVaultStore();
 const tabs = useTabsStore();
 const ctxMenu = useContextMenuStore();
@@ -75,6 +78,7 @@ function onMenu(e: MouseEvent, node: TreeNode) {
   const dir = isFolder(node) ? node.path : dirOf(node.path);
   const items: MenuEntry[] = [
     ...newItems(dir),
+    ...(isFolder(node) ? [{ kind: "item", label: "文件夹外观", action: () => emit("appearance", node) } as MenuEntry] : []),
     ...(isFolder(node) ? [{ kind: "item", label: "添加图片", action: () => void vault.pickImages(node.path) } as MenuEntry] : []),
     { kind: "sep" },
     ...(docKind(node.path) === "note"
@@ -204,12 +208,13 @@ function dropClass(node: TreeNode) {
 <template>
   <template v-for="node in nodes" :key="node.path">
     <li
-      class="row"
+      class="row tree-node"
       :class="[
         {
           'is-active': node.book ? !!tabs.activePath && bookOf(tabs.activePath) === node.path : !node.isDir && node.path === tabs.activePath,
           'is-selected': node.path === vault.selected,
           'is-dragging': node.path === dragging,
+          'is-folder': isFolder(node),
         },
         dropClass(node),
       ]"
@@ -229,8 +234,10 @@ function dropClass(node: TreeNode) {
       @dragend="endDrag()"
     >
       <Icon v-if="isFolder(node)" class="chev" :name="vault.expanded.has(node.path) ? 'down' : 'right'" />
-      <span v-else class="spacer" />
-      <Icon :name="node.book ? 'book' : isFolder(node) ? 'folder' : fileIcon(node.path)" />
+      <button v-if="isFolder(node)" class="stamp-action" :title="'文件夹外观 · ' + node.name" @click.stop="emit('appearance', node)" @dblclick.stop @keydown.stop>
+        <FolderStamp :appearance="styleOf(vault.folderStyles, node.path)" />
+      </button>
+      <Icon v-else class="entry-icon" :name="node.book ? 'book' : fileIcon(node.path)" />
       <input
         v-if="vault.renaming === node.path"
         class="row-rename"
@@ -246,6 +253,8 @@ function dropClass(node: TreeNode) {
       <span v-if="!node.isDir && DOC_TAG[docKind(node.path) ?? 'note']" class="kind-tag">{{ DOC_TAG[docKind(node.path) ?? 'note'] }}</span>
       <Icon v-if="vault.favorites.has(node.path)" class="star" name="star" sm />
     </li>
-    <TreeRows v-if="isFolder(node) && vault.expanded.has(node.path)" :nodes="node.children" :depth="depth + 1" />
+    <ul v-if="isFolder(node) && vault.expanded.has(node.path)" role="group" class="tree-branch">
+      <TreeRows :nodes="node.children" :depth="depth + 1" @appearance="emit('appearance', $event)" />
+    </ul>
   </template>
 </template>

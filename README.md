@@ -15,7 +15,7 @@
 
 支持 Windows 与 macOS 13 及以上版本。AI 的 API Key、WebDAV 密码和 Git 远程账号在 Windows 上写入凭据管理器，在 macOS 上写入钥匙串。安卓只读版的 WebDAV 密码写入系统密钥库。
 
-需求见 [docs/需求文档.md](docs/需求文档.md)，界面定稿设计稿见 [prototype/index.html](prototype/index.html)（风格 A，浅色 + 夜读）。改进代码的方式见 [CONTRIBUTING.md](CONTRIBUTING.md)：先 Fork，再提交 Pull Request。安全漏洞按 [SECURITY.md](SECURITY.md) 私下报告。
+桌面端、安卓端和浏览器笔记柜采用纯白与石墨黑搭配的浅色界面。桌面端和安卓端也保留纸张、护眼、夜读、纯黑主题。详见[界面布局](docs/需求文档.md#4-界面布局)和[笔记柜使用说明](docs/webdav.md#笔记柜)。参与开发请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。安全漏洞按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## 下载
 

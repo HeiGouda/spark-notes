@@ -4,6 +4,7 @@ import Icon from "./Icon.vue";
 import { isEnabled, runCommand, shortcutOf } from "../lib/commands";
 import { displayShortcut } from "../lib/shortcut";
 import { useNoticeStore } from "../stores/notice";
+import { useSettingsStore } from "../stores/settings";
 
 export type MenuEntry =
   | {
@@ -25,11 +26,17 @@ const props = defineProps<{ items: MenuEntry[]; sub?: boolean; at?: { x: number;
 const emit = defineEmits<{ done: [] }>();
 const openSub = ref<number | null>(null);
 
+const settings = useSettingsStore();
 const style = computed(() => {
   if (!props.at) return undefined;
-  const x = Math.min(props.at.x, window.innerWidth - 220);
-  const y = Math.min(props.at.y, window.innerHeight - 40 - props.items.length * 28);
-  return { position: "fixed" as const, left: `${Math.max(x, 4)}px`, top: `${Math.max(y, 4)}px` };
+  // 鼠标和 getBoundingClientRect 返回视口坐标，固定定位使用界面缩放前的坐标。
+  const scale = 100 / settings.zoom;
+  const x = Math.min(props.at.x * scale, window.innerWidth * scale - 220);
+  const y = Math.min(props.at.y * scale, window.innerHeight * scale - 40 - props.items.length * 28);
+  return {
+    position: "fixed" as const, left: `${Math.max(x, 4)}px`, top: `${Math.max(y, 4)}px`,
+    ...(!props.items.some((item) => item.kind === "sub") && { maxHeight: "calc(100cqh - 10px)", overflowY: "auto" as const }),
+  };
 });
 
 function hintOf(entry: Extract<MenuEntry, { kind: "item" }>): string {

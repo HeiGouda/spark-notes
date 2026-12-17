@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import Icon from "./Icon.vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { bookExt, cloudCoverFace, shelfCoverStyle, unsupportedMessage } from "../lib/deskShelf";
@@ -14,6 +15,11 @@ const reading = useReadingStore();
 const ui = useUiStore();
 const notice = useNoticeStore();
 const ctx = useContextMenuStore();
+const query = ref("");
+const matches = (name: string) => name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase());
+const filteredBooks = computed(() => reading.shown.filter((book) => matches(book.name)));
+const filteredCloud = computed(() => reading.cloud.filter((book) => matches(book.name)));
+const resume = computed(() => !query.value.trim() && reading.resume);
 const root = ref<HTMLElement | null>(null);
 let dropAt = 0;
 let unlisten: (() => void) | null = null;
@@ -163,35 +169,56 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="shelf">
-    <div class="shelf-bar">
-      <strong>书架</strong>
-      <button class="fb-txt" type="button" :class="{ 'is-on': reading.pane === 'shelf' }" @click="reading.pane = 'shelf'">本机</button>
-      <button class="fb-txt" type="button" :disabled="!!reading.blockReason" :title="reading.blockReason ?? '查看云端'" @click="showCloud">云端</button>
-      <button class="fb-txt shelf-import" type="button" @click="pickFiles"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plus" /></svg>导入</button>
-      <span class="tb-spacer" />
-      <span v-if="reading.blockReason" class="shelf-reason">{{ reading.blockReason }}</span>
+    <div class="shelf-bar" data-tauri-drag-region>
+      <button class="btn" :title="reading.pane === 'shelf' ? '退出书架' : '返回书架'" @click="reading.pane === 'shelf' ? reading.toggleShelf() : reading.pane = 'shelf'"><Icon name="left" /></button>
+      <img src="/spark.svg" width="32" alt="" /><strong>{{ reading.pane === "shelf" ? "书架" : "云端书架" }}</strong>
+      <span class="tb-spacer" data-tauri-drag-region />
+      <label class="shelf-search"><Icon name="search" /><input v-model="query" type="search" placeholder="搜索书架" aria-label="搜索书架" /></label>
+      <button v-if="reading.pane === 'shelf'" class="plain-btn" :disabled="!!reading.blockReason" :title="reading.blockReason ?? '查看云端'" @click="showCloud"><Icon name="cloud" />云端书架</button>
+      <button class="btn-primary" type="button" @click="pickFiles"><Icon name="plus" />导入书籍</button>
     </div>
 
-    <div v-if="reading.pane === 'shelf'" class="shelf-grid">
-      <button v-for="book in reading.shown" :key="book.id" class="shelf-card" type="button" @click="reading.openBook(book.id)" @contextmenu="onCardMenu($event, book.id)">
-        <span class="shelf-cover" :style="reading.covers[book.id] ? undefined : coverStyle(book.name)">
-          <img v-if="reading.covers[book.id]" :src="reading.covers[book.id]" alt="" />
-          <span v-else class="shelf-title">{{ bookStem(book.name) }}</span>
-          <span v-if="bookExt(book.name) === 'txt'" class="shelf-badge">TXT</span>
-          <span v-if="showLocal(book.id)" class="shelf-badge shelf-badge-local">本地</span>
-          <span class="shelf-meter"><span :style="{ width: `${Math.round(fractionOf(book.id) * 100)}%` }" /></span>
+    <div v-if="reading.pane === 'shelf'" class="shelf-content">
+      <button v-if="resume" class="shelf-resume" @click="reading.openBook(resume.id)">
+        <span class="shelf-cover" :style="reading.covers[resume.id] ? undefined : coverStyle(resume.name)">
+          <img v-if="reading.covers[resume.id]" :src="reading.covers[resume.id]" alt="" />
+          <span v-else class="shelf-title">{{ bookStem(resume.name) }}</span>
         </span>
-        <span class="shelf-name">{{ bookStem(book.name) }}</span>
-        <span class="shelf-meta">{{ reading.progressText(book.id) }}<template v-if="reading.uploads[book.id]"> · 上传中</template></span>
+        <span class="resume-text">
+          <b>{{ bookStem(resume.name) }}</b>
+          <span><progress :value="fractionOf(resume.id)" max="1" />{{ Math.round(fractionOf(resume.id) * 100) }}%</span>
+          <span class="btn-primary"><Icon name="open" />继续阅读</span>
+        </span>
       </button>
-      <p v-if="!reading.books.length" class="shelf-empty">还没有书。导入 EPUB、MOBI、AZW3、PDF 或 TXT，也可以从云端下载。</p>
-    </div>
+      <div class="shelf-heading">
+        <strong>{{ query.trim() ? '搜索结果' : '全部书籍' }}</strong>{{ filteredBooks.length }} 本
+        <select aria-label="书架排序" :value="reading.sort" @change="reading.setSort(($event.target as HTMLSelectElement).value === 'name' ? 'name' : 'recent')">
+          <option value="recent">最近阅读</option><option value="name">书名排序</option>
+        </select>
+      </div>
+      <div class="shelf-grid">
+        <button v-for="book in filteredBooks" :key="book.id" class="shelf-card" type="button" @click="reading.openBook(book.id)" @contextmenu="onCardMenu($event, book.id)">
+          <span class="shelf-cover" :style="reading.covers[book.id] ? undefined : coverStyle(book.name)">
+            <img v-if="reading.covers[book.id]" :src="reading.covers[book.id]" alt="" />
+            <span v-else class="shelf-title">{{ bookStem(book.name) }}</span>
+            <span v-if="bookExt(book.name) === 'txt'" class="shelf-badge">TXT</span>
+            <span v-if="showLocal(book.id)" class="shelf-badge shelf-badge-local">本地</span>
+            <span class="shelf-meter"><span :style="{ width: `${Math.round(fractionOf(book.id) * 100)}%` }" /></span>
+          </span>
+          <span class="shelf-name">{{ bookStem(book.name) }}</span>
+          <span class="shelf-meta">{{ reading.progressText(book.id) }}<template v-if="reading.uploads[book.id]"> · 上传中</template></span>
+        </button>
+        <p v-if="!reading.books.length" class="shelf-empty">还没有书。导入 EPUB、MOBI、AZW3、PDF 或 TXT，也可以从云端下载。</p>
+      </div>
 
+      <p v-if="reading.books.length && !filteredBooks.length" class="shelf-empty">没有找到匹配的书籍</p>
+      <p v-if="reading.blockReason" class="shelf-reason">{{ reading.blockReason }}</p>
+    </div>
     <div v-else class="shelf-cloud">
       <button class="fb-txt shelf-back" type="button" @click="reading.pane = 'shelf'">返回书架</button>
       <p v-if="reading.cloudError" class="shelf-reason">{{ reading.cloudError }}</p>
       <div class="shelf-grid">
-        <button v-for="book in reading.cloud" :key="book.rel" class="shelf-card" type="button" @click="book.localId ? reading.openBook(book.localId) : reading.download(book)" @contextmenu="onCloudMenu($event, book.rel)">
+        <button v-for="book in filteredCloud" :key="book.rel" class="shelf-card" type="button" @click="book.localId ? reading.openBook(book.localId) : reading.download(book)" @contextmenu="onCloudMenu($event, book.rel)">
           <span class="shelf-cover" :style="cloudFaces[book.rel]?.style ?? undefined">
             <img v-if="cloudFaces[book.rel]?.src" :src="cloudFaces[book.rel].src" alt="" @error="onCloudCoverError(book.rel, cloudFaces[book.rel]?.src ?? '')" />
             <span class="shelf-badge">{{ book.ext.toUpperCase() }}</span>
@@ -201,7 +228,7 @@ onBeforeUnmount(() => {
           <span class="shelf-name">{{ bookStem(book.name) }}</span>
           <span class="shelf-meta">{{ sizeLabel(book.size) }} · {{ reading.downloads[book.rel] ? `下载中 ${reading.downloads[book.rel].percent}%` : (book.localId ? reading.progressText(book.localId) : "未下载") }}</span>
         </button>
-        <p v-if="!reading.cloud.length && !reading.cloudError" class="shelf-empty">云端目录里没有书。</p>
+        <p v-if="!filteredCloud.length && !reading.cloudError" class="shelf-empty">{{ reading.cloud.length ? "没有找到匹配的书籍" : "云端目录里没有书。" }}</p>
       </div>
     </div>
 

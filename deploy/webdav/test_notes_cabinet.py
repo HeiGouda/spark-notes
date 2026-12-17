@@ -23,6 +23,23 @@ class CabinetTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def test_folder_styles(self) -> None:
+        for color, (name, glyph) in enumerate([
+            ("工作项目", "brief"), ("旅行手记", "peak"), ("读书笔记", "open"),
+            ("生活随笔", "nib"), ("灵感收集", "lamp"),
+        ]):
+            with self.subTest(name=name):
+                stamp = cab.folder_stamp(name, {})
+                self.assertIn(f"stamp c{color}", stamp)
+                self.assertIn(f"ic-style-{glyph}", stamp)
+                self.assertIn(f'id="ic-style-{glyph}"', cab.SPRITE)
+        styles = {"随笔": {"icon": "target", "color": 1}, "旅行": {"icon": "bad' id='x", "color": 6}}
+        self.assertIn("ic-style-target", cab.folder_stamp("随笔", styles))
+        self.assertIn("stamp c1", cab.folder_stamp("随笔", styles))
+        self.assertIn("ic-style-peak", cab.folder_stamp("旅行", styles))
+        self.assertNotIn("bad", cab.folder_stamp("旅行", styles))
+        self.assertIn("ic-style-folder", cab.folder_stamp("旅行/其他", styles))
+
     def test_libraries_and_loose(self) -> None:
         (self.root / "spark" / "工作").mkdir(parents=True)
         (self.root / "spark" / "生活").mkdir()
@@ -90,6 +107,78 @@ class CabinetTest(unittest.TestCase):
         stamp = datetime(2026, 10, 2, 20, 11).timestamp()
         os.utime(path, (stamp, stamp))
         self.assertEqual(cab.upload_time(path), "10月2日 20:11")
+
+    def test_library_browser_separates_folders_and_current_search(self) -> None:
+        lib = self.root / "spark" / "我的笔记"
+        nested = lib / "读书"
+        nested.mkdir(parents=True)
+        (nested / "随笔.md").write_text("随笔", encoding="utf-8")
+        (lib / "随笔 & 日记.md").write_text("今日", encoding="utf-8")
+        (lib / ".private").touch()
+        body = cab.library_main(self.root, lib.name, "", "")
+        self.assertLess(body.index("foldertiles"), body.index("pickable"))
+        self.assertIn("随笔 &amp; 日记.md", body)
+        self.assertNotIn(".private", body)
+        self.assertNotIn("随笔.md", body)
+        result = cab.library_main(self.root, lib.name, "", "日记")
+        self.assertNotIn("foldertiles", result)
+        self.assertIn("随笔 &amp; 日记.md", result)
+        shell = cab.shell("林", [lib.name], lib.name, "lib", 0, 0, result, query="日记", listing=True)
+        page = cab.page("笔记柜", shell).decode()
+        self.assertIn("id='detail'", page)
+        self.assertIn("value='日记'", page)
+        self.assertIn('src="/files/cabinet.js"', page)
+        self.assertNotIn("<script>", page)
+
+    def test_markdown_and_original_are_both_available(self) -> None:
+        base = self.root / "spark" / "旅行"
+        (base / "云南").mkdir(parents=True)
+        path = base / "云南" / "行程.md"
+        path.write_text(
+            "---\ntags: [骑行, 云南]\n---\n## 出发\n\n- [x] 车票\n- **路线**\n"
+            "![洱海](行程.assets/洱海%20清晨.jpg)\n\n<aside>说明</aside>\n",
+            encoding="utf-8",
+        )
+        preview = cab.open_main(self.root, base.name, "云南/行程.md", panel=True)
+        self.assertIn("# 骑行", preview)
+        self.assertIn("<h2>出发</h2>", preview)
+        self.assertIn("<strong>路线</strong>", preview)
+        self.assertIn("task done", preview)
+        self.assertIn("## 出发", preview)
+        self.assertIn("&lt;aside&gt;", preview)
+        self.assertNotIn("<aside>说明", preview)
+        url = cab.file_url("旅行", "云南/行程.assets/洱海 清晨.jpg")
+        self.assertIn(cab.e(url), preview)
+        self.assertIn("data-action='close'", preview)
+        full = cab.open_main(self.root, base.name, "云南/行程.md")
+        self.assertIn("返回", full)
+        self.assertNotIn("data-action='close'", full)
+
+    def test_preview_limits_and_local_images(self) -> None:
+        (self.root / "文档.txt").write_bytes(b"a" * cab.PREVIEW_LIMIT + b"rest")
+        preview = cab.open_main(self.root, ".", "文档.txt")
+        self.assertIn("只显示了前面一部分", preview)
+        self.assertNotIn("rest", preview)
+        self.assertIn("下载文件", preview)
+        html, tags = cab.markdown_preview(
+            "---\ntags:\n  - 夏日\n  - '来信'\n---\n![远程](https://example.org/img.png)\n"
+            "![父目录](../img.png)\n~~~\n## 代码片段\n~~~\n", ".", "清晨.md",
+        )
+        self.assertEqual(tags, ["夏日", "来信"])
+        self.assertNotIn("<img", html)
+        self.assertIn("<pre><code>## 代码片段", html)
+
+    def test_shelf_search_and_separate_trash(self) -> None:
+        cab.store_shelf_book(self.root, "春天.epub", b"a")
+        cab.store_shelf_book(self.root, "冬天.pdf", b"b")
+        result = cab.shelf_main(self.root, "tok", "春天")
+        self.assertIn("春天.epub", result)
+        self.assertNotIn("冬天.pdf", result)
+        cab.shelf_trash_book(self.root, "冬天.pdf")
+        shelf = cab.trash_main(self.root, ".", shelf=True)
+        self.assertIn("冬天.pdf", shelf)
+        self.assertIn("shelf-restore", shelf)
+        self.assertNotIn("冬天.pdf", cab.trash_main(self.root, "."))
 
     def test_child_rejects_dot_and_parent(self) -> None:
         lib = self.root / "spark" / "工作"

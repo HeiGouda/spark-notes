@@ -5,6 +5,7 @@ import { LogicalSize } from "@tauri-apps/api/dpi";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { detachedLaunch } from "./lib/detach";
+import Icon from "./components/Icon.vue";
 import IconSprite from "./components/IconSprite.vue";
 import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
@@ -20,6 +21,7 @@ import { imageLightboxOpen } from "./editor/imageLightbox";
 import { isMac } from "./lib/platform";
 import { useSettingsStore } from "./stores/settings";
 import { useTabsStore } from "./stores/tabs";
+import { useVaultStore } from "./stores/vault";
 import { useBookStore } from "./stores/book";
 import { useNoticeStore } from "./stores/notice";
 import { useUiStore } from "./stores/ui";
@@ -48,6 +50,7 @@ import { useReadingStore } from "./stores/reading";
 
 const settings = useSettingsStore();
 const tabs = useTabsStore();
+const vault = useVaultStore();
 const book = useBookStore();
 const ui = useUiStore();
 const reading = useReadingStore();
@@ -104,7 +107,7 @@ const shownNotes = computed(() => {
 /** 捕获阶段处理应用级快捷键，先于编辑器自身的按键映射 */
 function onKeyDown(e: KeyboardEvent) {
   // 灯箱开着时按键只留给灯箱（它自己在捕获阶段关掉 Esc）
-  if (imageLightboxOpen()) return;
+  if (imageLightboxOpen() || document.querySelector(".folder-dialog[open]")) return;
   // 快捷键弹窗正在录入组合键时，按键交给弹窗
   if (ui.recording) return;
   const inBook = e.target instanceof Element && !!e.target.closest(".book-page, .book-find");
@@ -183,6 +186,7 @@ onBeforeUnmount(() => {
   <IconSprite />
   <div class="app" :class="{ 'is-chrome-hidden': ui.chromeHidden, 'is-mac': isMac }">
     <div v-if="ui.chromeHidden" class="chrome-drag" data-tauri-drag-region />
+    <button v-if="ui.chromeHidden && tabs.active?.kind === 'note'" class="focus-exit" @click="ui.toggleChrome()"><Icon name="expand" />退出专注</button>
     <TitleBar v-if="!ui.chromeHidden" />
     <div class="body">
       <Sidebar v-if="settings.sidebarVisible && !ui.chromeHidden && !ui.shelfOpen && !reading.showingBook" />
@@ -190,19 +194,35 @@ onBeforeUnmount(() => {
         <ShelfView v-if="ui.shelfOpen" />
         <BookView v-else-if="reading.showingBook && reading.activeBook" :key="reading.activeBook.id" />
         <template v-else>
-        <FormatToolbar v-if="settings.toolbarVisible && !chatShown && !diagramShown && !imageShown && !ui.chromeHidden" />
+        <FormatToolbar v-if="settings.toolbarVisible && tabs.active?.kind === 'note' && !chatShown && !ui.chromeHidden" />
         <DiagramView v-if="tabs.active && diagramShown" v-show="!chatShown" :key="tabs.active.path" :tab="tabs.active" />
         <ImageView v-if="tabs.active && imageShown" v-show="!chatShown" :key="tabs.active.path" :path="tabs.active.path" />
         <!-- 切到 AI 对话或别的笔记时，编辑器只隐藏不销毁，留下光标和阅读位置 -->
         <NoteEditor v-for="tab in shownNotes" v-show="tab.path === tabs.activePath && !chatShown" :key="tab.path" :tab="tab" />
-        <div v-if="!tabs.active && !chatShown" class="main-empty">在左侧选择一篇笔记</div>
+        <div v-if="!tabs.active && !chatShown && !ui.chromeHidden" class="main-empty">
+          <div class="start-note">
+            <img src="/spark.svg" alt="" width="57" height="57" />
+            <h1>{{ vault.root ? vault.name : '欢迎使用 Spark' }}</h1>
+            <p>{{ vault.root ? '选择一篇笔记继续阅读，或新建一篇。' : '选择一个文件夹作为笔记库，笔记将以 Markdown 文件保存。' }}</p>
+            <div class="start-actions">
+              <template v-if="vault.root">
+                <button class="btn-primary" @click="vault.newNote()">新建笔记</button>
+                <button class="plain-btn" @click="runCommand('search.focus')">搜索笔记</button>
+              </template>
+              <template v-else>
+                <button class="btn-primary" @click="vault.pickAndOpen()"><Icon name="folder" />打开文件夹</button>
+                <button class="plain-btn" @click="ui.vaultOpen = true">管理笔记库</button>
+              </template>
+            </div>
+          </div>
+        </div>
         <FindBar v-if="tabs.active && !imageShown && !chatShown" />
         <SheetBar v-if="book.activeBook && !chatShown" />
         <ChatView v-if="ui.chatOpen" v-show="chatShown" />
         </template>
+        <StatusBar v-if="settings.statusbarVisible && !ui.chromeHidden && !ui.shelfOpen && (vault.root || reading.showingBook)" />
       </main>
     </div>
-    <StatusBar v-if="settings.statusbarVisible && !ui.chromeHidden" />
   </div>
   <ContextMenu />
   <CommandPalette />

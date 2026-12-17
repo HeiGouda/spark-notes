@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import Icon from "./Icon.vue";
+import FolderStamp from "./FolderStamp.vue";
+import { styleOf } from "../lib/folderStyle";
 import { useVaultStore } from "../stores/vault";
 import { useTabsStore, nameOf } from "../stores/tabs";
 import { fileIcon, fileNameClass } from "../lib/doctype";
@@ -23,7 +25,7 @@ function isDir(path: string) {
 
 function iconOf(path: string) {
   if (vault.node(path)?.book) return "book";
-  return isDir(path) ? "folder" : fileIcon(path);
+  return fileIcon(path);
 }
 
 function labelOf(path: string) {
@@ -80,8 +82,8 @@ function onDrop(i: number) {
         @drop.prevent="onDrop(i)"
         @dragend="dragFrom = dropAt = null"
       >
-        <span class="spacer" />
-        <Icon :name="iconOf(p)" />
+        <FolderStamp v-if="isDir(p)" :appearance="styleOf(vault.folderStyles, p)" />
+        <Icon v-else :name="iconOf(p)" />
         <span class="name" :class="nameClass(p)">{{ labelOf(p) }}</span>
         <Icon class="star" name="star" sm />
       </li>

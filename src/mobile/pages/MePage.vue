@@ -28,15 +28,15 @@ function status(id: string) {
 </script>
 
 <template>
-  <div class="page">
-    <div class="top pad"><h1>我的</h1></div>
+  <div class="page me-page">
+    <div class="top main-top"><h1>我的</h1></div>
     <div class="scroll gray">
       <div class="hero">
-        <span class="logo">S</span>
+        <img class="logo" src="/spark.svg" alt="" />
         <div>
           <div class="name">Spark<span v-if="version">{{ version }}</span></div>
           <div class="sub">
-            <template v-if="store.current">当前笔记库 {{ store.current.name }}</template>
+            <template v-if="store.current">当前笔记库 · {{ store.current.name }}</template>
             <template v-else>还没有笔记库</template>
           </div>
         </div>
@@ -48,7 +48,7 @@ function status(id: string) {
           <span class="ic"><Icon name="cloud" :size="20" /></span>
           <span class="main">
             <div class="name">{{ v.name }}<span v-if="v.id === store.currentId" class="badge">当前</span></div>
-            <div class="sub">{{ v.remoteDir }} · {{ status(v.id) }}</div>
+            <div class="sub">{{ status(v.id) }}</div>
           </span>
           <span class="v"><Icon name="chev" :size="16" /></span>
         </button>
@@ -61,8 +61,8 @@ function status(id: string) {
       <div class="grp-t">阅读与助手</div>
       <div class="grp">
         <button class="row" @click="go({ p: 'shelf-settings' })">
-          <span class="ic"><Icon name="book" :size="20" /></span>
-          <span class="main"><div class="name">书架</div></span>
+          <span class="ic"><Icon name="shelf" :size="20" /></span>
+          <span class="main"><div class="name">书架设置</div></span>
           <span class="v">{{ shelfLabel }} <Icon name="chev" :size="16" /></span>
         </button>
         <button class="row" @click="go({ p: 'book-sources' })">
@@ -73,7 +73,7 @@ function status(id: string) {
               <span v-if="books.stats.value.total" class="badge">{{ books.stats.value.total }} 个</span>
               <span v-if="books.stats.value.broken" class="badge danger">失效 {{ books.stats.value.broken }}</span>
             </div>
-            <div class="sub">导入、检测、清理在线书源</div>
+
           </span>
           <span class="v">
             <template v-if="books.stats.value.total">{{ books.stats.value.enabled }}/{{ books.stats.value.total }}</template>
@@ -89,7 +89,7 @@ function status(id: string) {
         <button class="row" @click="go({ p: 'reader-settings' })">
           <span class="ic"><Icon name="aa" :size="20" /></span>
           <span class="main"><div class="name">阅读设置</div></span>
-          <span class="v"><Icon name="chev" :size="16" /></span>
+          <span class="v">{{ store.reader.size }} px <Icon name="chev" :size="16" /></span>
         </button>
       </div>
 

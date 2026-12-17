@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { THEMES } from "../lib/themes";
+import Icon from "./Icon.vue";
 import { READ_FONT_MAX, READ_FONT_MIN, normalizeReadSize } from "./prefs";
 import { useMobile } from "./store";
 
@@ -26,8 +27,9 @@ function onSize(e: Event) {
   </div>
   <p class="hint" style="padding: 0 16px 8px">{{ READ_FONT_MIN }}–{{ READ_FONT_MAX }} 像素</p>
   <div class="seglabel">主题</div>
-  <div class="seg">
-    <button v-for="t in THEMES" :key="t.id" type="button" :class="{ on: store.reader.theme === t.id }" @click="store.setReader({ theme: t.id })">
+  <div class="theme-picker">
+    <button v-for="t in THEMES" :key="t.id" type="button" :aria-pressed="store.reader.theme === t.id" @click="store.setReader({ theme: t.id })">
+      <span :class="t.id"><Icon v-if="store.reader.theme === t.id" name="check" :size="20" /></span>
       {{ t.name }}
     </button>
   </div>
