@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
         <NoteEditor v-for="tab in shownNotes" v-show="tab.path === tabs.activePath && !chatShown" :key="tab.path" :tab="tab" />
         <div v-if="!tabs.active && !chatShown && !ui.chromeHidden" class="main-empty">
           <div class="start-note">
-            <img src="/spark.svg" alt="" width="57" height="57" />
+            <img src="/spark.png" alt="" width="57" height="57" />
             <h1>{{ vault.root ? vault.name : '欢迎使用 Spark' }}</h1>
             <p>{{ vault.root ? '选择一篇笔记继续阅读，或新建一篇。' : '选择一个文件夹作为笔记库，笔记将以 Markdown 文件保存。' }}</p>
             <div class="start-actions">

@@ -70,6 +70,7 @@ systemctl restart apache2
 
 install -m 644 "$HERE/notes-cabinet.py" /opt/notes-cabinet/server.py
 install -m 644 "$HERE/pine-lake.png" /opt/notes-cabinet/pine-lake.png
+install -m 644 "$HERE/spark.png" /opt/notes-cabinet/spark.png
 sed -i 's/\r$//' /opt/notes-cabinet/server.py
 install -m 644 "$HERE/notes-cabinet.service" /etc/systemd/system/notes-cabinet.service
 systemctl daemon-reload

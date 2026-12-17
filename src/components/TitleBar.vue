@@ -310,7 +310,7 @@ function onEsc(e: KeyboardEvent) {
 <template>
   <header class="titlebar" :class="{ 'with-sidebar': hasSidebar, 'is-mac': isMac }" data-tauri-drag-region>
     <div ref="menuHost" class="tb-left" data-tauri-drag-region>
-      <img class="tb-logo" src="/spark.svg" alt="Spark" width="31" height="31" draggable="false" />
+      <img class="tb-logo" src="/spark.png" alt="Spark" width="31" height="31" draggable="false" />
       <strong v-if="hasSidebar" class="wordmark" data-tauri-drag-region>Spark</strong>
       <button class="btn" :class="{ 'is-active': menuOpen }" title="菜单" @click="menuOpen = !menuOpen"><Icon name="menu" /></button>
       <MenuList v-if="menuOpen" :items="MENU" @done="menuOpen = false" />

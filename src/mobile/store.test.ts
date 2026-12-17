@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   prefs: { current: null, meta: {} } as MobilePrefs,
   saved: [] as MobilePrefs[],
   tree: [] as TreeNode[],
+  styles: null as string | null,
   sync: vi.fn(),
   remove: vi.fn(async () => {}),
 }));
@@ -24,7 +25,7 @@ vi.mock("./api", () => ({
   },
 }));
 vi.mock("../lib/api", () => ({
-  api: { scanVault: async () => ({ nodes: m.tree, warning: null }), readConfig: async () => null, allowAssets: async () => {} },
+  api: { scanVault: async () => ({ nodes: m.tree, warning: null }), readConfig: async (_dir: string, name: string) => name === "folder-styles.json" ? m.styles : null, allowAssets: async () => {} },
 }));
 vi.mock("./prefs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./prefs")>()),
@@ -47,6 +48,7 @@ beforeEach(() => {
   m.prefs = { current: "a", meta: { a: { lastSyncMs: 1, files: 1 }, b: { lastSyncMs: 1, files: 1 } }, reader: { theme: "light", size: 16 }, recent: {} };
   document.documentElement.className = "";
   m.saved = [];
+  m.styles = null;
   m.tree = [note("周报.md"), note("日记.md")];
   m.sync.mockReset();
   m.sync.mockResolvedValue(done);
@@ -54,6 +56,19 @@ beforeEach(() => {
 });
 
 describe("同步状态", () => {
+  it("下拉同步后立即使用电脑端的图标和颜色，配置移除后恢复默认", async () => {
+    const s = useMobile();
+    await s.init();
+    await s.runSync();
+    expect(s.folderStyles).toEqual({});
+    m.styles = JSON.stringify({ "课程/笔记": { icon: "sparkle", color: 1 } });
+    await s.runSync();
+    expect(s.folderStyles["课程/笔记"]).toEqual({ icon: "sparkle", color: 1 });
+    m.styles = null;
+    await s.runSync();
+    expect(s.folderStyles).toEqual({});
+  });
+
   it("成功后是 ok，记下时间和文件数", async () => {
     const s = useMobile();
     await s.init();

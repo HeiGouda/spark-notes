@@ -32,7 +32,7 @@ function status(id: string) {
     <div class="top main-top"><h1>我的</h1></div>
     <div class="scroll gray">
       <div class="hero">
-        <img class="logo" src="/spark.svg" alt="" />
+        <img class="logo" src="/spark.png" alt="" />
         <div>
           <div class="name">Spark<span v-if="version">{{ version }}</span></div>
           <div class="sub">

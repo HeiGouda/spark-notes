@@ -496,12 +496,8 @@ SPRITE = """<svg width="0" height="0" style="position:absolute" aria-hidden="tru
 <symbol id="ic-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
 <symbol id="ic-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
 </svg>"""
-BRAND = """<div class="branding"><svg class="mark" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Spark">
-  <defs><linearGradient id="graphite" x2=".8" y2="1"><stop stop-color="#44454b"/><stop offset="1" stop-color="#191a1e"/></linearGradient></defs>
-  <rect width="36" height="36" rx="10" fill="url(#graphite)"/>
-  <path fill="white" d="M5.6 22.1C9.1 16.5 13.1 10 15.9 10c3.6 0 2.3 4.2 1.1 7.6 2.8-3.2 6.3-7.2 8.3-5.3 2.4 2.2-2.7 7.9-.6 7.8 1.7-.1 4.2-3.2 6-4.4.8-.5 1.4.1 1 .9-2.1 3.1-5.5 6.6-8.4 6.6-3.4 0-3.1-3.3-1.9-6.2-2.3 1.8-4.6 6.1-7.2 6.1-3 0-1.8-3.2-.2-7.8-2.4 2.2-4.2 6.7-6.1 8.9-1.6 1.9-3.6.1-2.3-2.1Z"/>
-  <path fill="#ffffff" d="M28 21.3q.7 3.3 3.9 4.1-3.2.8-3.9 4.1-.8-3.3-4-4.1 3.2-.8 4-4.1Z"/>
-</svg><div><b>Spark</b><span>笔记柜</span></div></div>"""
+SPARK_ICON = Path(__file__).with_name("spark.png")
+BRAND = '<div class="branding"><img class="mark" src="/files/spark.png" width="36" height="36" alt=""><div><b>Spark</b><span>笔记柜</span></div></div>'
 if PINE_ART.is_file():
     STYLE += """
     .sky svg{display:none}
@@ -1526,6 +1522,7 @@ LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<link rel="icon" type="image/png" href="/files/spark.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>登录 · Spark 笔记柜</title>
 <style>{style}</style>
@@ -1567,6 +1564,7 @@ def page(title: str, body: str) -> bytes:
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="utf-8">
+<link rel="icon" type="image/png" href="/files/spark.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{e(title)} · Spark 笔记柜</title>
 <style>{STYLE}</style>
@@ -2532,6 +2530,9 @@ class Handler(BaseHTTPRequestHandler):
                      rel, query, listing)
 
     def do_GET(self) -> None:
+        if urlparse(self.path).path == PREFIX + "/spark.png" and SPARK_ICON.is_file():
+            self.send_bytes(200, "image/png", SPARK_ICON.read_bytes())
+            return
         if urlparse(self.path).path == PREFIX + "/pine-lake.png" and PINE_ART.is_file():
             self.send_bytes(200, "image/png", PINE_ART.read_bytes(), cache=True)
             return

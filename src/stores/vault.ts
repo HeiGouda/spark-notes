@@ -47,6 +47,7 @@ export const useVaultStore = defineStore("vault", () => {
   const customOrder = ref<CustomOrder>({});
   /** 按笔记库相对路径保存，可通过同步分发到只读端。 */
   const folderStyles = ref<FolderStyles>({});
+  const folderStyleSavedTick = ref(0);
   async function loadFolderStyles(path: string) {
     try {
       const raw = await api.readConfig(path, FOLDER_FILE);
@@ -58,12 +59,14 @@ export const useVaultStore = defineStore("vault", () => {
   }
 
   async function saveStyles(next: FolderStyles) {
-    if (!root.value) return;
+    const path = root.value;
+    if (!path) return;
     const previous = folderStyles.value;
     folderStyles.value = next;
     const applied = folderStyles.value;
     try {
-      await api.writeConfig(root.value, FOLDER_FILE, JSON.stringify(next, null, 2) + "\n");
+      await api.writeConfig(path, FOLDER_FILE, JSON.stringify(next, null, 2) + "\n");
+      if (root.value === path && folderStyles.value === applied) folderStyleSavedTick.value++;
     } catch (e) {
       if (folderStyles.value === applied) folderStyles.value = previous;
       notice().report("保存文件夹外观失败", e);
@@ -706,6 +709,6 @@ export const useVaultStore = defineStore("vault", () => {
     root, tree, sortedTree, expanded, selected, renaming, sortKey, sortDesc, customOrder, favorites, loadError, switching, name,
     openVault, pickAndOpen, refresh, reloadConfig, appendToOrder, node, toggle, expand, collapseAll, reveal, targetDir,
     newNote, newDoc, newBook, createDocIn, newFolder, pickImages, addImageFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
-    folderStyles, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
+    folderStyles, folderStyleSavedTick, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
   };
 });

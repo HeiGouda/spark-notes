@@ -44,7 +44,7 @@ sudo DOMAIN=example.com WEBDAV_USER=账号 WEBDAV_PASSWORD=密码 ./deploy/webda
 
 旧版密码在 `/etc/apache2/webdav.passwd`。重新运行安装脚本时，如果新位置还没有密码文件，会把旧文件挪过去。再运行时，`WEBDAV_USER` 对应的密码会被改成这次填的密码；其他账号保留。
 
-只更新笔记柜程序、不改密码时，把 `deploy/webdav/notes-cabinet.py` 拷到 `/opt/notes-cabinet/server.py`，将同目录的 pine-lake.png 拷到 /opt/notes-cabinet/pine-lake.png，去掉 Windows 换行后执行 `sudo systemctl restart notes-cabinet`。
+只更新笔记柜程序、不改密码时，把 `deploy/webdav/notes-cabinet.py` 拷到 `/opt/notes-cabinet/server.py`，将同目录的 `pine-lake.png` 和 `spark.png` 一并拷到 `/opt/notes-cabinet/`，去掉 Windows 换行后执行 `sudo systemctl restart notes-cabinet`。
 
 ## 在电脑上同步
 

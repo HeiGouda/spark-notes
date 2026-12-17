@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="shelf">
     <div class="shelf-bar" data-tauri-drag-region>
       <button class="btn" :title="reading.pane === 'shelf' ? '退出书架' : '返回书架'" @click="reading.pane === 'shelf' ? reading.toggleShelf() : reading.pane = 'shelf'"><Icon name="left" /></button>
-      <img src="/spark.svg" width="32" alt="" /><strong>{{ reading.pane === "shelf" ? "书架" : "云端书架" }}</strong>
+      <img src="/spark.png" width="32" alt="" /><strong>{{ reading.pane === "shelf" ? "书架" : "云端书架" }}</strong>
       <span class="tb-spacer" data-tauri-drag-region />
       <label class="shelf-search"><Icon name="search" /><input v-model="query" type="search" placeholder="搜索书架" aria-label="搜索书架" /></label>
       <button v-if="reading.pane === 'shelf'" class="plain-btn" :disabled="!!reading.blockReason" :title="reading.blockReason ?? '查看云端'" @click="showCloud"><Icon name="cloud" />云端书架</button>

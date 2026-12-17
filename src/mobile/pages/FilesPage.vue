@@ -177,7 +177,7 @@ function onTouchEnd() {
       </template>
       <template v-else-if="store.current">
         <button class="libsw" @click="open({ t: 'libs' })">
-          <img src="/spark.svg" width="32" height="32" alt="" />
+          <img src="/spark.png" width="32" height="32" alt="" />
           <span>{{ store.current.name }}</span><Icon name="down" :size="18" />
         </button>
         <span class="grow"></span>

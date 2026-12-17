@@ -66,6 +66,14 @@ export function installGit(): void {
   );
   watch(() => tabs.editedTick, () => git.bumpActivity());
   watch(() => tabs.savedTick, () => useWebdavStore().scheduleAfterSave());
+  watch(() => vault.folderStyleSavedTick, () => {
+    const dav = useWebdavStore();
+    if (!dav.ready()) return;
+    dav.scheduleAfterSave();
+    if (!dav.autoUpload) {
+      useNoticeStore().inform("文件夹外观已保存。请在同步菜单选择“上传本地改动”，然后在手机下拉刷新。");
+    }
+  });
   watch(
     () => vault.root,
     (path) => {

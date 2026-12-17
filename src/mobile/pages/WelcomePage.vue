@@ -15,7 +15,7 @@ function later() {
   <div class="page bare">
     <div class="scroll">
       <div class="center welcome">
-        <img class="logo" src="/spark.svg" alt="" />
+        <img class="logo" src="/spark.png" alt="" />
         <h2>Spark</h2>
         <p class="lead">从 WebDAV 同步笔记，随时阅读。</p>
         <ul class="facts">

@@ -72,6 +72,18 @@ describe("vault store 文件操作", () => {
     vault.tree = tree;
   });
 
+  it("保存和重置文件夹外观会通知同步，从云端重新读取不会触发上传", async () => {
+    const vault = useVaultStore();
+    await vault.setFolderStyle("d", { icon: "peak", color: 3 });
+    expect(vault.folderStyleSavedTick).toBe(1);
+    await vault.reloadConfig();
+    expect(vault.folderStyles.d).toEqual({ icon: "peak", color: 3 });
+    expect(vault.folderStyleSavedTick).toBe(1);
+    await vault.setFolderStyle("d", null);
+    expect(vault.folderStyleSavedTick).toBe(2);
+    expect(JSON.parse(configs.get("folder-styles.json")!)).toEqual({});
+  });
+
   it("重命名文件夹：展开状态、自定义排序、已打开的标签页跟着改", async () => {
     const vault = useVaultStore();
     const tabs = useTabsStore();
