@@ -11,7 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import BacklinksPanel from "./BacklinksPanel.vue";
 import Icon from "./Icon.vue";
 import { externalUrl } from "../editor/link";
-import { parseWiki } from "../editor/wikilink";
+import { parseWiki, SUGGEST_LIMIT } from "../editor/wikilink";
 import { goToHeading, goToText, scrolledHeadingIndex, type Heading } from "../editor/navigate";
 import { contentCandidates, linkCandidates, linkDisplay, resolveLink } from "../lib/links";
 import { DOC_LABEL } from "../lib/doctype";
@@ -22,6 +22,7 @@ import { dispatchShortcut, runCommand, shortcutOf } from "../lib/commands";
 import { displayShortcut } from "../lib/shortcut";
 import { commandIdOf } from "../editor/formatActions";
 import { editorViewCtx, type Editor } from "@milkdown/kit/core";
+import { undoDepth, redoDepth } from "@milkdown/kit/prose/history";
 import { Selection } from "@milkdown/kit/prose/state";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVaultStore } from "../stores/vault";
@@ -49,6 +50,8 @@ let mountId = 0;
 let applyingDisk = false;
 /** Milkdown 载入时会规范化 Markdown；未编辑时不因规范化结果写回文件 */
 let baseline: string | null = null;
+// ProseMirror 文档不可变。选区变动、停放或重复保存不必重新序列化相同文档。
+let needsFlush = false;
 let cachedWords = 0;
 let cachedHeadings: Heading[] = [];
 let localReadingHeading: number | null = null;
@@ -107,6 +110,7 @@ function onEditorMenu(e: MouseEvent) {
     { kind: "item", label: "剪切", command: "edit.cut" },
     { kind: "item", label: "复制", command: "edit.copy" },
     { kind: "item", label: "粘贴", command: "edit.paste" },
+    { kind: "item", label: "粘贴助手…", command: "tool.paste" },
     { kind: "sep" },
     { kind: "item", label: "用选中文字生成流程图", action: () => useFlowGenStore().openDialog({ kind: "folder", folder: dirOf(props.tab.path) }, text) },
     { kind: "item", label: "用选中文字生成思维导图", action: () => useMindGenStore().openDialog({ kind: "folder", folder: dirOf(props.tab.path) }, text) },
@@ -169,7 +173,9 @@ function accept(markdown: string) {
 }
 
 function flush() {
-  if (editor) accept(readMarkdown(editor));
+  if (!editor || applyingDisk || !needsFlush) return;
+  accept(readMarkdown(editor));
+  needsFlush = false;
 }
 
 async function destroyEditor() {
@@ -244,7 +250,9 @@ async function mountEditor(markdown: string) {
     const e = await createEditor({
       root: host.value,
       markdown,
-      onChange: accept,
+      onChange: markdown => {
+        if (!destroyed && id === mountId) accept(markdown);
+      },
       onCursor: (info) => {
         if (info.moved) {
           localReadingHeading = null;
@@ -273,6 +281,8 @@ async function mountEditor(markdown: string) {
         }
       },
       onDocChange: () => {
+        if (destroyed || id !== mountId) return;
+        needsFlush = true;
         if (isCurrent()) editorStore.docVersion++;
       },
       onOpenLink: (href) => {
@@ -303,12 +313,12 @@ async function mountEditor(markdown: string) {
       onError: (context, err) => useNoticeStore().report(context, err),
       attachments: { resolve: resolveSrc, save: saveFile },
       wiki: {
-        candidates: (q) => linkCandidates(q, vault.linkPaths, props.tab.path),
+        candidates: (q) => linkCandidates(q, vault.linkIndex, props.tab.path, SUGGEST_LIMIT + 1),
         search: async (q, limit) => {
           if (!vault.root) return [];
           const hits = await api.search(vault.root, q, limit);
           const snippets = new Map(hits.map((h) => [h.path, h.snippet]));
-          return contentCandidates(hits.map((h) => h.path), vault.linkPaths, props.tab.path).map((c) => ({ ...c, snippet: snippets.get(c.path) }));
+          return contentCandidates(hits.map((h) => h.path), vault.linkIndex, props.tab.path).map((c) => ({ ...c, snippet: snippets.get(c.path) }));
         },
         open: (value) => void openWiki(value),
       },
@@ -320,9 +330,13 @@ async function mountEditor(markdown: string) {
     editor = e;
     host.value?.querySelector(".pm")?.setAttribute("spellcheck", settings.spellcheck ? "true" : "false");
     baseline = readMarkdown(e);
+    needsFlush = false;
     if (boundPath && boundPath !== props.tab.path) editorStore.unbind(boundPath, flush);
     boundPath = props.tab.path;
-    editorStore.bind(boundPath, flush);
+    editorStore.bind(boundPath, flush, () => !!editor && editor.action(ctx => {
+      const state = ctx.get(editorViewCtx).state;
+      return undoDepth(state) > 0 || redoDepth(state) > 0;
+    }));
     const reveal = tabs.pendingReveal?.path === props.tab.path;
     if (isCurrent()) claim();
     applyReveal();
@@ -401,6 +415,12 @@ function commitTag() {
   if (tags.length) tabs.setTags(props.tab.path, mergeTags(props.tab.tags, tags));
 }
 
+function onTagEnter(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  commitTag();
+}
+
 function cancelTag() {
   addingTag.value = false;
 }
@@ -475,6 +495,7 @@ function focusEditorStart() {
 }
 
 function onTitleKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
     titleEl.value?.blur();
@@ -557,7 +578,7 @@ onBeforeUnmount(() => {
   mountId++;
   const top = scroller.value?.scrollTop;
   if (top != null) scrollMemory.set(props.tab.path, top);
-  if (editor && !applyingDisk) accept(readMarkdown(editor));
+  flush();
   if (boundPath) editorStore.unbind(boundPath, flush);
   void destroyEditor();
 });
@@ -599,7 +620,7 @@ onBeforeUnmount(() => {
               :list="tagListId"
               placeholder="输入标签，回车添加"
               spellcheck="false"
-              @keydown.enter.prevent="commitTag()"
+              @keydown.enter="onTagEnter"
               @keydown.esc.prevent.stop="cancelTag()"
               @blur="commitTag()"
             />

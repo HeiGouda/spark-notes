@@ -15,3 +15,11 @@ describe("按行对比", () => {
     expect(diffLines("甲\r\n乙", "甲\n乙").every((l) => l.kind === "same")).toBe(true);
   });
 });
+
+it("长笔记只修改一行时，其他行保留为未修改", () => {
+  const lines = Array.from({ length: 2000 }, (_, i) => String(i));
+  const before = lines.join("\n");
+  lines[999] = "更新";
+  const changes = diffLines(before, lines.join("\n")).filter(l => l.kind !== "same");
+  expect(changes).toEqual([{ kind: "del", text: "999" }, { kind: "add", text: "更新" }]);
+});

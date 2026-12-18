@@ -6,10 +6,10 @@ const normalizeWhitespace = str => str.replace(/\s+/g, ' ')
 const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => {
     const start = strs[startIndex]
     const end = strs[endIndex]
-    const match = start === end
+    const match = startIndex === endIndex
         ? start.slice(startOffset, endOffset)
         : start.slice(startOffset)
-            + strs.slice(start + 1, end).join('')
+            + strs.slice(startIndex + 1, endIndex).join('')
             + end.slice(0, endOffset)
     const trimmedStart = normalizeWhitespace(start.slice(0, startOffset)).trimStart()
     const trimmedEnd = normalizeWhitespace(end.slice(endOffset)).trimEnd()
@@ -27,23 +27,25 @@ const simpleSearch = function* (strs, query, options = {}) {
     const lowerHaystack = matchCase ? haystack : haystack.toLocaleLowerCase(locales)
     const needle = matchCase ? query : query.toLocaleLowerCase(locales)
     const needleLength = needle.length
-    let index = -1
-    let strIndex = -1
-    let sum = 0
-    do {
-        index = lowerHaystack.indexOf(needle, index + 1)
-        if (index > -1) {
-            while (sum <= index) sum += strs[++strIndex].length
-            const startIndex = strIndex
-            const startOffset = index - (sum - strs[strIndex].length)
-            const end = index + needleLength
-            while (sum <= end) sum += strs[++strIndex].length
-            const endIndex = strIndex
-            const endOffset = end - (sum - strs[strIndex].length)
-            const range = { startIndex, startOffset, endIndex, endOffset }
-            yield { range, excerpt: makeExcerpt(strs, range) }
-        }
-    } while (index > -1)
+    if (!needleLength) return
+    if (haystack.length !== lowerHaystack.length) {
+        if (Intl?.Segmenter) yield* segmenterSearch(strs, query, options)
+        return
+    }
+    // Spark: adjacent and overlapping matches can start in the previous end node.
+    let startIndex = 0, startBase = 0
+    for (let index = lowerHaystack.indexOf(needle); index >= 0;
+        index = lowerHaystack.indexOf(needle, index + 1)) {
+        while (startBase + strs[startIndex].length <= index)
+            startBase += strs[startIndex++].length
+        const end = index + needleLength
+        let endIndex = startIndex, endBase = startBase
+        while (endBase + strs[endIndex].length < end)
+            endBase += strs[endIndex++].length
+        const range = { startIndex, startOffset: index - startBase,
+            endIndex, endOffset: end - endBase }
+        yield { range, excerpt: makeExcerpt(strs, range) }
+    }
 }
 
 const segmenterSearch = function* (strs, query, options = {}) {
@@ -102,7 +104,14 @@ const segmenterSearch = function* (strs, query, options = {}) {
 
 export const search = (strs, query, options) => {
     const { granularity = 'grapheme', sensitivity = 'base' } = options
-    if (!Intl?.Segmenter || granularity === 'grapheme'
+    // Spark: literal Chinese / ASCII words need no per-grapheme collation in
+    // plain text. Retain the original matcher for marks, whitespace and locales
+    // where lowercasing can change the match.
+    const literal = granularity === 'grapheme' && sensitivity === 'base'
+        && /^(en|zh)(-|$)/i.test(options.locales || 'en')
+        && /^[a-zA-Z0-9\u4E00-\u9FFF]+$/.test(query)
+        && strs.every(s => !/[^\x09-\x0D\x20-\x7E\u3000-\u303F\u4E00-\u9FFF]/.test(s))
+    if (literal || !Intl?.Segmenter || granularity === 'grapheme'
     && (sensitivity === 'variant' || sensitivity === 'accent'))
         return simpleSearch(strs, query, options)
     return segmenterSearch(strs, query, options)

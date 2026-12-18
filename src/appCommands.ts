@@ -4,6 +4,7 @@ import { message, open, save } from "@tauri-apps/plugin-dialog";
 import { api, dirOf } from "./lib/api";
 import { useNoticeStore } from "./stores/notice";
 import { insertAttachments, type SavedAttachment } from "./editor/attachments";
+import { labels, openTool } from "./desktop/tools";
 import { registerCommands, shortcutOf, type AppCommand } from "./lib/commands";
 import { useSettingsStore } from "./stores/settings";
 import { useVaultStore } from "./stores/vault";
@@ -165,6 +166,13 @@ export function registerAppCommands(): void {
   }
 
   registerCommands([
+    ...Object.entries(labels).map(([key, title]): AppCommand => ({
+      id: "tool." + key, title, category: "工具",
+      scope: key === "paste" ? "editor" : "global",
+      defaultShortcut: key === "paste" ? "Ctrl+Shift+V" : null,
+      enabled: key === "paste" ? () => hasEditor() && !reading.showingBook && !ui.shelfOpen && !(ui.chatOpen && ui.mainView === "chat") : undefined,
+      run: () => openTool(key as keyof typeof labels),
+    })),
     // 文件
     { id: "file.newNote", title: "新建笔记", category: "文件", defaultShortcut: "Ctrl+N", run: () => vault.newNote(), enabled: hasVault },
     { id: "file.newMind", title: "新建思维导图", category: "文件", defaultShortcut: null, run: () => vault.newDoc("mind"), enabled: hasVault },

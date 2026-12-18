@@ -2,6 +2,13 @@
 
 let ctx: CanvasRenderingContext2D | null = null;
 const cache = new Map<string, number>();
+const wrapped = new Map<string, string[]>();
+
+// 只逐出最早的条目。逐字换行经过的前缀不应挤掉完整节点的排版结果。
+function remember<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.size >= 5000) map.delete(map.keys().next().value!);
+  map.set(key, value);
+}
 
 export const DIAGRAM_FONT = '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
 
@@ -18,15 +25,20 @@ export function textWidth(text: string, size: number, weight = 400): number {
     // 测试环境没有 canvas：中文按一个字号宽，其余按半个
     w = [...text].reduce((n, c) => n + (c.charCodeAt(0) > 0xff ? size : size * 0.55), 0);
   }
-  if (cache.size > 5000) cache.clear();
-  cache.set(key, w);
+  remember(cache, key, w);
   return w;
 }
 
 /** 按换行分段，每段逐字折行；英文单词尽量不拆开 */
 export function wrapText(text: string, size: number, maxWidth: number, weight = 400): string[] {
-  if (text.includes("\n")) return text.split("\n").flatMap((part) => wrapLine(part || " ", size, maxWidth, weight));
-  return wrapLine(text, size, maxWidth, weight);
+  const key = `${weight}|${size}|${maxWidth}|${text}`;
+  const hit = wrapped.get(key);
+  if (hit) return hit.slice();
+  const lines = text.includes("\n")
+    ? text.split("\n").flatMap(part => wrapLine(part || " ", size, maxWidth, weight))
+    : wrapLine(text, size, maxWidth, weight);
+  remember(wrapped, key, lines);
+  return lines.slice();
 }
 
 function wrapLine(text: string, size: number, maxWidth: number, weight: number): string[] {

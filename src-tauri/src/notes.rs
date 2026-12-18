@@ -244,9 +244,18 @@ pub fn parse(content: &str) -> Parsed {
             fence = Some("~~~");
             continue;
         }
+        let has_tag = line.contains('#');
+        let has_link = line.contains("[[");
+        if !has_tag && !has_link {
+            continue;
+        }
         let clean = strip_inline_code(line);
-        inline_tags(&clean, &mut tags);
-        wiki_links(&clean, &context_of(line), &mut links);
+        if has_tag {
+            inline_tags(&clean, &mut tags);
+        }
+        if has_link {
+            wiki_links(&clean, &context_of(line), &mut links);
+        }
     }
     let mut seen = std::collections::HashSet::new();
     tags.retain(|t| seen.insert(t.to_lowercase()));
@@ -372,6 +381,15 @@ pub struct Segment {
 
 /// 生成命中片段：从第一个命中位置前后截取，并标出所有命中
 pub fn snippet(body: &str, terms: &[String], width: usize) -> Vec<Segment> {
+    // 纯标签和目录搜索只展示开头，不必为大笔记生成整篇字符数组。
+    if terms.is_empty() {
+        let mut chars = body.chars().map(|c| if c.is_whitespace() { ' ' } else { c });
+        let mut text: String = chars.by_ref().take(width).collect();
+        if chars.next().is_some() {
+            text.push('…');
+        }
+        return if text.is_empty() { Vec::new() } else { vec![Segment { text, hit: false }] };
+    }
     let flat: Vec<char> = body
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })

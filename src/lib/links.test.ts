@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentCandidates, linkCandidates, linkDisplay, resolveLink } from "./links";
+import { contentCandidates, indexLinks, linkCandidates, linkDisplay, resolveLink } from "./links";
 
 const all = ["a/周报.md", "b/c/周报.md", "周报.md", "工作/项目.md"];
 
@@ -89,4 +89,9 @@ describe("contentCandidates", () => {
     expect(c.map((x) => x.value)).toEqual(["项目", "a/周报"]);
     expect(c[0]).toEqual({ label: "项目", detail: "工作", value: "项目", path: "工作/项目.md" });
   });
+});
+
+it("限制补全数量时仍然优先前缀命中，重名按完整笔记库判断", () => {
+  const index = indexLinks(["昨日周.md", "甲/周报.md", "乙/周报.md", "周末计划.md"]);
+  expect(linkCandidates("周", index, "甲/周报.md", 2).map(c => c.value)).toEqual(["乙/周报", "周末计划"]);
 });

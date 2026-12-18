@@ -115,6 +115,8 @@ export const useReadingStore = defineStore("reading", () => {
   const cloud = ref<DeskCloudBook[]>([]);
   const cloudError = ref("");
   const cloudLoaded = ref(false);
+  const cloudLoading = ref(false);
+  let cloudRequest = 0;
   const blockReason = ref<string | null>(null);
   const access = ref<CloudAuth | null>(null);
   const downloads = ref<Record<string, { name: string; percent: number }>>({});
@@ -132,6 +134,9 @@ export const useReadingStore = defineStore("reading", () => {
 
   const points = new Map<string, ReadPoint>();
   const pointTimers = new Map<string, number>();
+  // 进度共用一个文件，同步、切书、退出和定时写入可能重叠。
+  let localWrites = Promise.resolve();
+  const savedPoints = new WeakSet<ReadPoint>();
   /** 进度文件是整本合并后再 PUT。按书排队，后一本的写入才能看见前一本。 */
   let pushChain: Promise<void> = Promise.resolve();
   /** 进入书架时的笔记标签和侧栏。阅读页回到书架时不改写。离开书架才恢复，不跟期间的 Ctrl+Tab、Ctrl+Shift+B。 */
@@ -211,10 +216,16 @@ export const useReadingStore = defineStore("reading", () => {
       : { root, url: cfg.url.trim(), username: cfg.username.trim(), remoteDir: remoteDir.value.trim() || "spark-books" };
   }
 
-  watch(vaultId, () => {
-    if (!ready) return;
-    void refreshAccess();
-  });
+  watch([vaultId, remoteDir], () => {
+    cloudRequest++;
+    accessGen++;
+    access.value = null;
+    cloud.value = [];
+    cloudLoaded.value = false;
+    cloudLoading.value = false;
+    cloudError.value = "";
+    if (ready) void refreshAccess();
+  }, { flush: "sync" });
 
   async function refreshLocal() {
     books.value = await deskApi.list();
@@ -230,21 +241,27 @@ export const useReadingStore = defineStore("reading", () => {
     coverRun ??= (async () => {
       try {
         await loadCovers();
+        let saved = 0;
         for (const book of books.value) {
           if (book.id in covers.value || coverFailed.has(book.id)) continue;
+          let timeout = 0;
           try {
             const opened = await deskApi.bookFile(book.id);
             const data = await Promise.race([
               extractCover(convertFileSrc(opened.path), opened.name),
-              new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("取封面超时")), 20_000)),
+              new Promise<never>((_, reject) => { timeout = window.setTimeout(() => reject(new Error("取封面超时")), 20_000); }),
             ]);
             await deskApi.coverSave(book.id, data ?? new Uint8Array());
-            await loadCovers();
+            // 每次读取的是整个书架，首张立即显示，后续分批刷新。
+            if (++saved === 1 || saved % 12 === 0) await loadCovers();
           } catch (e) {
             coverFailed.add(book.id);
             console.warn("取封面失败", book.name, e);
+          } finally {
+            clearTimeout(timeout);
           }
         }
+        if (saved > 1 && saved % 12) await loadCovers();
       } finally {
         coverRun = null;
       }
@@ -360,18 +377,23 @@ export const useReadingStore = defineStore("reading", () => {
     pointTimers.delete(id);
     const point = points.get(id);
     if (!point) return;
-    await deskApi.savePoint(id, point);
-    progress.value = { ...progress.value, [id]: point.fraction };
+    const write = localWrites.then(async () => {
+      if (savedPoints.has(point)) return;
+      await deskApi.savePoint(id, point);
+      savedPoints.add(point);
+    });
+    localWrites = write.catch(() => {});
+    await write;
   }
 
   function notePoint(id: string, point: ReadPoint) {
-    points.set(id, point);
-    progress.value = { ...progress.value, [id]: point.fraction };
+    points.set(id, { ...point });
+    progress.value[id] = point.fraction;
     const prev = pointTimers.get(id);
     if (prev) window.clearTimeout(prev);
     pointTimers.set(id, window.setTimeout(() => {
       pointTimers.delete(id);
-      deskApi.savePoint(id, point).catch((e) => notice.report("保存阅读进度失败", e));
+      void flushPoint(id).catch((e) => notice.report("保存阅读进度失败", e));
     }, PROGRESS_SAVE_MS));
   }
 
@@ -392,8 +414,8 @@ export const useReadingStore = defineStore("reading", () => {
     }
     if (progressHandoff(!!access.value) === "skip") return null;
     return enqueueUpload(async () => {
-      await flushPoint(id);
       try {
+        await flushPoint(id);
         await refreshAccess();
         if (progressHandoff(!!access.value) === "skip") return null;
         await deskApi.pushPoint(requireAuth(), id);
@@ -409,6 +431,13 @@ export const useReadingStore = defineStore("reading", () => {
   async function pushOpen(): Promise<string[]> {
     const out: string[] = [];
     for (const id of bookTabs.value.map((t) => t.id)) {
+      // 关闭窗口时本机落盘不能依赖云端是否可用。
+      try {
+        await flushPoint(id);
+      } catch (e) {
+        out.push(`《${labelOf(id)}》本机进度保存失败：${errorText(e)}`);
+        continue;
+      }
       const msg = await pushPoint(id, true);
       if (msg) out.push(msg);
     }
@@ -595,13 +624,23 @@ export const useReadingStore = defineStore("reading", () => {
 
   async function refreshCloud() {
     await init();
-    const dirErr = booksDirError(remoteDir.value);
-    if (dirErr) throw new Error(dirErr);
-    await refreshAccess();
-    if (!access.value) throw new Error(blockReason.value || "不能查看云端");
-    cloud.value = await deskApi.cloud(requireAuth());
+    const request = ++cloudRequest;
+    cloudLoading.value = true;
     cloudError.value = "";
-    cloudLoaded.value = true;
+    try {
+      const dirErr = booksDirError(remoteDir.value);
+      if (dirErr) throw new Error(dirErr);
+      await refreshAccess();
+      if (request !== cloudRequest) return;
+      const result = await deskApi.cloud(requireAuth());
+      if (request !== cloudRequest) return;
+      cloud.value = result;
+      cloudLoaded.value = true;
+    } catch (e) {
+      if (request === cloudRequest) throw e;
+    } finally {
+      if (request === cloudRequest) cloudLoading.value = false;
+    }
   }
 
   async function removeLocal(id: string) {
@@ -637,12 +676,19 @@ export const useReadingStore = defineStore("reading", () => {
   async function deleteCloud(rel: string) {
     const book = cloud.value.find((b) => b.rel === rel);
     if (!book) return;
+    const target = access.value;
     const ok = await askConfirm(`从云端删除《${bookStem(book.name)}》`, "文件会进云端书架的回收站，这台电脑上的副本也去掉。", "删除");
-    if (!ok) return;
+    if (!ok || !cloud.value.includes(book)) return;
     if (book.localId) await closeBook(book.localId, false);
     try {
       await refreshAccess();
-      await deskApi.deleteCloud(requireAuth(), rel);
+      const auth = requireAuth();
+      if (!target || target.root !== auth.root || target.remoteDir !== auth.remoteDir ||
+        target.url !== auth.url || target.username !== auth.username) {
+        notice.inform("云端书架已切换，取消删除");
+        return;
+      }
+      await deskApi.deleteCloud(auth, rel);
     } catch (e) {
       notice.inform(cloudDeleteNotice(errorText(e)));
       await refreshLocal().catch((err) => notice.report("刷新书架失败", err));
@@ -767,7 +813,7 @@ export const useReadingStore = defineStore("reading", () => {
   }
 
   return {
-    chosenVault, remoteDir, sort, size, leading, margin, font, readerTheme, books, progress, covers, cloud, cloudError, cloudLoaded, blockReason,
+    chosenVault, remoteDir, sort, size, leading, margin, font, readerTheme, books, progress, covers, cloud, cloudError, cloudLoaded, cloudLoading, blockReason,
     downloads, uploads, pane, bookTabs, activeBookId, showingBook, activeBook, shown, resume, vaultId, vaultIds, onCloud, readStatus, bridge,
     confirmAsk, conflictAsk, access,
     init, refreshLocal, refreshCloud, refreshAccess, ensureCovers, importPaths, importFiles, upload, download,

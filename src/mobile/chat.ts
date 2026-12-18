@@ -12,7 +12,7 @@ import {
   type Conversation,
 } from "../lib/chat";
 import { modelLabel, sendBudget } from "../lib/aiModels";
-import { AiCancelled } from "../stores/ai";
+import { AiCancelled } from "../lib/aiStream";
 import { useMobileAi, type AiRun } from "./ai";
 
 function newId(): string {
@@ -26,6 +26,7 @@ export const useMobileChat = defineStore("mobileChat", () => {
   const current = ref<Conversation | null>(null);
   /** 当前会话是否已存盘（新对话在发送第一条消息后才存） */
   const saved = ref(false);
+  let navigation = 0;
   const draft = ref("");
 
   const runs = new Map<string, AiRun>();
@@ -66,6 +67,7 @@ export const useMobileChat = defineStore("mobileChat", () => {
   }
 
   function startNew() {
+    navigation++;
     current.value = emptyConversation(ai.defaultModel?.id ?? "");
     saved.value = false;
     draft.value = "";
@@ -74,12 +76,15 @@ export const useMobileChat = defineStore("mobileChat", () => {
   /** 打开助手时：有会话就打开最近的一个，否则新建 */
   async function openLatest() {
     if (current.value) return;
+    const request = navigation;
     await ai.loadChats();
+    if (request !== navigation) return;
     if (ai.chats.length) await open(ai.chats[0].id);
     else startNew();
   }
 
   async function open(id: string) {
+    const request = ++navigation;
     if (current.value?.id === id) return;
     const generating = live.get(id);
     if (generating) {
@@ -88,7 +93,9 @@ export const useMobileChat = defineStore("mobileChat", () => {
       draft.value = "";
       return;
     }
-    current.value = parseConversation(await api.chatRead(id), ai.defaultModel?.id ?? "");
+    const json = await api.chatRead(id);
+    if (request !== navigation) return;
+    current.value = parseConversation(json, ai.defaultModel?.id ?? "");
     saved.value = true;
     draft.value = "";
   }
@@ -135,7 +142,7 @@ export const useMobileChat = defineStore("mobileChat", () => {
       if (!target.content.trim()) target.error = "AI 没有返回内容";
     } catch (e) {
       if (!(e instanceof AiCancelled)) target.error = e instanceof Error ? e.message : String(e);
-      else if (!target.content) c.messages.splice(c.messages.indexOf(target), 1);
+      else if (!target.content && c.messages.includes(target)) c.messages.splice(c.messages.indexOf(target), 1);
     } finally {
       if (runs.get(c.id) === handle) setRun(c.id, null);
       if (dropped.delete(c.id)) {
@@ -158,7 +165,24 @@ export const useMobileChat = defineStore("mobileChat", () => {
     c.messages.push(next);
     live.set(c.id, c);
     draft.value = "";
-    await writeConversation(c);
+    let stopped = false;
+    setRun(c.id, { done: Promise.resolve(""), cancel: () => { stopped = true; } });
+    try {
+      await writeConversation(c);
+    } catch (err) {
+      if (!stopped) {
+        setRun(c.id, null);
+        c.messages.pop();
+        if (current.value === c && !draft.value) draft.value = next.content;
+      }
+      live.delete(c.id);
+      throw err;
+    }
+    if (stopped) {
+      dropped.delete(c.id);
+      if (!runs.has(c.id)) live.delete(c.id);
+      return;
+    }
     void answer(c);
   }
 
@@ -188,8 +212,8 @@ export const useMobileChat = defineStore("mobileChat", () => {
 
   async function remove(id: string) {
     const handle = runs.get(id);
+    if (live.has(id)) dropped.add(id);
     if (handle) {
-      dropped.add(id);
       setRun(id, null);
       live.delete(id);
       handle.cancel();

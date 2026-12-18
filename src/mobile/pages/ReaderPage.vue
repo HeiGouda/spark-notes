@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Backlink, type TreeNode } from "../../lib/api";
@@ -52,12 +52,16 @@ function scrollToHeading(name: string) {
   else toast(`找不到标题“${name}”`);
 }
 
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
+
 onMounted(async () => {
   void store.rememberOpen(bookPath ?? props.path);
   const root = store.root;
   if (!root) return;
   try {
     const { content } = await api.readNote(root, props.path);
+    if (disposed || store.root !== root) return;
     let firstImage = "";
     doc.value = renderNote(content, {
       path: props.path,
@@ -77,6 +81,7 @@ onMounted(async () => {
   }
   await nextTick();
   if (bodyEl.value) await mountMermaid(bodyEl.value);
+  if (disposed || store.root !== root) return;
   if (props.heading) scrollToHeading(props.heading);
   backlinks.value = await api.backlinks(root, props.path).catch(() => []);
 });

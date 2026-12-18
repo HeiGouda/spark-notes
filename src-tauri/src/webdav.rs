@@ -535,13 +535,16 @@ fn upload_one(
     report: &mut SyncReport,
 ) -> Result<(), String> {
     let rel = item.rel.as_str();
-    if matches!(item.step, Step::Overwrite | Step::Remove) {
-        dav.move_to(rel, &stamp.cloud_path(rel))?;
-        report.remote_trashed += 1;
-        if item.step == Step::Remove {
-            state.files.remove(rel);
+    if item.step == Step::Remove {
+        // 扫描后本地又创建了同名文件，原先的删除决定已经过期。
+        if vault::resolve(root, rel)?.try_exists().map_err(|e| e.to_string())? {
+            report.skipped += 1;
             return Ok(());
         }
+        dav.move_to(rel, &stamp.cloud_path(rel))?;
+        report.remote_trashed += 1;
+        state.files.remove(rel);
+        return Ok(());
     }
     let path = vault::resolve(root, rel)?;
     if times_both_changed(rel, scan, state) {
@@ -550,9 +553,18 @@ fn upload_one(
     }
     let (size, mtime) = fs::metadata(&path).map(|m| file_stat(&m)).map_err(|e| format!("读取失败：{e}"))?;
     let bytes = fs::read(&path).map_err(|e| format!("读取失败：{e}"))?;
-    ensure_parent(dav, rel)?;
-    let etag = dav.put(rel, &bytes)?;
     let hash = hash_bytes(&bytes);
+    if !times_both_changed(rel, scan, state) && scan.local.get(rel).is_none_or(|l| l.hash != hash) {
+        report.skipped += 1;
+        return Ok(());
+    }
+    // 先读出并校验本地文件，再移动云端旧版本；本地读取失败不能改变云端。
+    ensure_parent(dav, rel)?;
+    if item.step == Step::Overwrite {
+        dav.move_to(rel, &stamp.cloud_path(rel))?;
+        report.remote_trashed += 1;
+    }
+    let etag = dav.put(rel, &bytes)?;
     state.files.insert(rel.to_string(), FileState { hash: hash.clone(), etag: normalize_etag(&etag), size, mtime });
     uploaded.insert(rel.to_string(), hash);
     report.uploaded += 1;
@@ -1971,6 +1983,49 @@ mod tests {
         fn delete(&self, rel: &str) -> Result<(), String> { self.inner.delete(rel) }
         fn ensure_dir(&self, rel: &str) -> Result<(), String> { self.inner.ensure_dir(rel) }
         fn move_to(&self, from: &str, to: &str) -> Result<(), String> { self.inner.move_to(from, to) }
+    }
+
+    #[test]
+    fn interrupted_listing_cannot_be_treated_as_remote_deletion() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "保留.md", "原文");
+        let dav = mem(&[], true);
+        upload(tmp.path(), &dav, &[]);
+        let old = load_state(tmp.path()).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((connection, _)) = listener.accept() {
+                drop(connection);
+            }
+        });
+        let offline = UreqDav::new(&url, "notes", "test", "test").unwrap();
+        assert!(run(tmp.path(), &offline, Direction::Download, &["保留.md".into()], false, 30).is_err());
+        assert_eq!(fs::read_to_string(tmp.path().join("保留.md")).unwrap(), "原文");
+        let current = load_state(tmp.path()).unwrap();
+        assert_eq!(old.last_sync_ms, current.last_sync_ms);
+        assert_eq!(old.files["保留.md"].hash, current.files["保留.md"].hash);
+    }
+
+    #[test]
+    fn upload_skips_changed_or_recreated_file_before_moving_remote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("周报.md");
+        let dav = mem(&[], true);
+        fs::write(&path, "初稿").unwrap();
+        upload(tmp.path(), &dav, &[]);
+        fs::remove_file(&path).unwrap();
+        let midway = SaveMidway { inner: &dav, path: path.clone(), text: "重新创建" };
+        let result = upload(tmp.path(), &midway, &["周报.md".into()]);
+        assert_eq!(result.skipped, 1);
+        assert_eq!(cloud(&dav, "周报.md").as_deref(), Some("初稿"));
+
+        dav.put("周报.md", "云端新稿".as_bytes()).unwrap();
+        let midway = SaveMidway { inner: &dav, path, text: "尚未确认的新内容" };
+        let result = upload(tmp.path(), &midway, &["周报.md".into()]);
+        assert_eq!(result.skipped, 1);
+        assert_eq!(cloud(&dav, "周报.md").as_deref(), Some("云端新稿"));
+        assert!(cloud_trash(&dav).is_empty());
     }
 
     #[test]

@@ -21,6 +21,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(async () => false), open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-store", () => ({ load: vi.fn() }));
 
+const { api } = await import("../lib/api");
 const { useTabsStore } = await import("./tabs");
 const { useVaultStore } = await import("./vault");
 const { useEditorStore } = await import("./editor");
@@ -191,6 +192,63 @@ describe("tabs store 自动保存", () => {
     expect(results).toEqual([true, true]);
     expect(tabs.tabs.map((t) => t.path)).toEqual(["a.md"]);
     expect(tabs.active?.preview).toBe(false);
+  });
+
+  it("较早的预览读取最后完成也不能抢回焦点", async () => {
+    const tabs = useTabsStore();
+    files.set("b.md", "B");
+    let release!: (value: { content: string; createdMs: number }) => void;
+    vi.mocked(api.readNote).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const slow = tabs.open("a.md", { preview: true });
+    await tabs.open("b.md", { preview: true });
+    release({ content: "A", createdMs: 0 });
+    await slow;
+    expect(tabs.activePath).toBe("b.md");
+    expect(tabs.tabs).toHaveLength(1);
+  });
+
+  it("关闭期间又输入的文字必须等最后一次写入完成", async () => {
+    files.set("a.md", "旧");
+    const tabs = useTabsStore();
+    await tabs.open("a.md");
+    let release!: () => void;
+    writeNote.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+    tabs.update("a.md", "第一版");
+    const closing = tabs.close("a.md");
+    tabs.update("a.md", "最新");
+    release();
+    await closing;
+    expect(files.get("a.md")).toBe("最新");
+    expect(tabs.tabs).toHaveLength(0);
+  });
+
+  it("多个保存等待者不会同时发出相同的写入", async () => {
+    files.set("a.md", "旧");
+    const tabs = useTabsStore();
+    await tabs.open("a.md");
+    let release!: () => void;
+    writeNote.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+    tabs.update("a.md", "第一版");
+    const writing = tabs.saveActive();
+    tabs.update("a.md", "第二版");
+    const more = [tabs.saveActive(), tabs.saveActive()];
+    release();
+    await Promise.all([writing, ...more]);
+    expect(writeNote).toHaveBeenCalledTimes(2);
+    expect(files.get("a.md")).toBe("第二版");
+  });
+
+  it("重新加载等待中重排标签不会覆盖另一篇笔记", async () => {
+    const tabs = useTabsStore();
+    files.set("a.md", "旧");
+    files.set("b.md", "B");
+    await tabs.open("a.md");
+    await tabs.open("b.md");
+    files.set("a.md", "更新");
+    const read = tabs.reload("a.md");
+    tabs.reorder(0, 1);
+    await read;
+    expect(tabs.tabs.map(t => t.body)).toEqual(["B", "更新"]);
   });
 
   it("未改动时关闭不写盘", async () => {

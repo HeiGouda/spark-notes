@@ -1,9 +1,9 @@
 /* 思维导图与流程图（需求文档 5.18）；颜色全部取主题令牌，切换主题即随之变化 */
 
 .diagram-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper) }
-.diagram-editor { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.diagram-editor { container-type: inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column }
 
-.diagram-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--paper) }
+.diagram-bar { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-height: 40px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--paper) }
 .dbtn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--ink-2); font: 12.5px var(--f-ui); white-space: nowrap; cursor: pointer }
 .dbtn:hover:not(:disabled) { background: var(--hover); color: var(--ink) }
 .dbtn:disabled { opacity: .4; cursor: default }
@@ -94,7 +94,7 @@
 .flow-hit { fill: var(--hl); opacity: .8; pointer-events: none }
 .flow-edge { cursor: pointer }
 .flow-edge-line { fill: none; stroke: var(--d-edge, var(--ink-2)); stroke-width: 1.4 }
-.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 12 }
+.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke }
 .flow-edge.style-dotted .flow-edge-line { stroke-dasharray: 5 4 }
 .flow-edge.style-thick .flow-edge-line { stroke-width: 3.2 }
 .diagram-canvas:not(.is-exporting) .flow-edge.is-selected .flow-edge-line { stroke: var(--accent) }
@@ -119,8 +119,9 @@
 .flow-port { fill: var(--paper); stroke: var(--accent); stroke-width: 1.4; pointer-events: none }
 .flow-port.is-on { fill: var(--accent) }
 .diagram-canvas.is-connecting { cursor: crosshair }
-.flow-empty { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; text-align: center; pointer-events: none }
-.flow-empty-ai { pointer-events: auto; border: 1px solid var(--line-strong); background: var(--paper) }
+.mind-start, .flow-empty { position: absolute; z-index: 1; left: 50%; top: 45%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; text-align: center; pointer-events: none }
+.mind-start { top: calc(50% + 66px); gap: 4px; font-size: 12px }
+.mind-start .dbtn, .flow-empty-ai { pointer-events: auto; border: 1px solid var(--line-strong); background: var(--paper) }
 .flow-tip { position: absolute; z-index: 3; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper); color: var(--ink-2); font-size: 12px; line-height: 1.6; pointer-events: none; white-space: nowrap }
 
 /* 图下方的反向链接：占用高度有限，内容多时滚动 */
@@ -240,3 +241,25 @@
 .flow-corner.is-ne, .flow-corner.is-sw { cursor: nesw-resize }
 .flow-drag-ghost { position: fixed; z-index: 50; width: 44px; height: 34px; display: grid; place-items: center; border: 1px dashed var(--accent); border-radius: 5px; background: var(--paper); color: var(--accent); pointer-events: none }
 .flow-drag-ghost svg { width: 28px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4 }
+
+/* 窄窗口允许格式按钮换行，弹层不被滚动容器裁剪。 */
+@container (max-width: 1120px) {
+  .diagram-bar { gap: 2px }
+  .diagram-bar .dsep { margin-inline: 2px }
+}
+@container (max-width: 980px) {
+  .diagram-bar { gap: 3px; padding-inline: 6px }
+  .diagram-bar .dbtn { padding-inline: 5px }
+  .diagram-bar .dformat { order: 1; flex: 1 0 100%; flex-wrap: wrap; gap: 4px }
+  .diagram-bar .dsep { display: none }
+  .diagram-bar .dmenu-wrap { position: static }
+  .diagram-bar .dpop { left: auto; right: 8px; top: 100%; max-height: calc(100vh - 180px); overflow-y: auto }
+}
+
+@container (max-width: 610px) {
+  .diagram-bar > .dbtn:not(.icon) > svg:first-child { display: none }
+  .diagram-bar > .dbtn { padding-inline: 3px }
+  .diagram-bar .dflex { min-width: 0 }
+}
+.flow-pasted { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper) }
+.flow-pasted button:first-child { color: var(--accent); background: var(--accent-soft) }

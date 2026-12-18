@@ -209,6 +209,32 @@ describe("AI 对话", () => {
     expect(chat.current!.messages.map((m) => m.content)).toEqual(["写个提纲", "一、目标"]);
   });
 
+  it("问题还在写入时停止，不会再向模型发请求", async () => {
+    const chat = useChatStore();
+    await chat.newChat();
+    chat.draft = "暂不发送";
+    const sending = chat.send();
+    expect(chat.running).toBe(true);
+    chat.stop();
+    await sending;
+    expect(calls).toHaveLength(0);
+    expect(chat.running).toBe(false);
+  });
+
+  it("切换会话时，旧会话尚未读取完的附件不进入新会话", async () => {
+    const chat = useChatStore();
+    await chat.newChat();
+    await sendAndReply(chat, "旧问题", "旧回复");
+    let finish!: (value: string) => void;
+    const file = new File(["正文"], "old.txt");
+    vi.spyOn(file, "text").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const loading = chat.addFiles([file]);
+    await chat.newChat();
+    finish("附件正文");
+    await loading;
+    expect(chat.pending).toHaveLength(0);
+  });
+
   it("同名图片按会话分开，只在内存里留当前会话的；移除未发送的图片会删除文件", async () => {
     const { api } = await import("../lib/api");
     const chat = useChatStore();

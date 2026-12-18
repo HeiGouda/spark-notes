@@ -17,6 +17,9 @@ pub struct TreeNode {
     pub children: Vec<TreeNode>,
     pub modified_ms: Option<u64>,
     pub created_ms: Option<u64>,
+    /// 扫描时已有的文件大小和精确修改时间，仅供本机哈希校验。
+    #[serde(skip)]
+    pub fingerprint: Option<(u64, u128)>,
     /// 表格簿（以 `.book` 结尾的文件夹）：`is_dir` 仍为 true，`name` 不含后缀
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book: Option<BookInfo>,
@@ -80,6 +83,12 @@ fn to_ms(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
         .map(|d| d.as_millis() as u64)
 }
 
+fn scan_times(meta: std::io::Result<fs::Metadata>) -> (Option<u64>, Option<u64>, Option<(u64, u128)>) {
+    let Ok(m) = meta else { return (None, None, None) };
+    let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    (modified.map(|d| d.as_millis() as u64), to_ms(m.created()), modified.map(|d| (m.len(), d.as_nanos())))
+}
+
 fn is_hidden_entry(name: &str, is_dir: bool) -> bool {
     name.starts_with('.') || (is_dir && name.ends_with(".assets"))
 }
@@ -99,10 +108,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
         }
         let full = entry.path();
         let rel = rel_of(root, &full)?;
-        let (modified_ms, created_ms) = match entry.metadata() {
-            Ok(m) => (to_ms(m.modified()), to_ms(m.created())),
-            Err(_) => (None, None),
-        };
+        let (modified_ms, created_ms, fingerprint) = scan_times(entry.metadata());
         if is_dir && book::is_book_name(&name) {
             let (children, info) = scan_book(root, &full)?;
             nodes.push(TreeNode {
@@ -112,6 +118,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
                 children,
                 modified_ms,
                 created_ms,
+                fingerprint,
                 book: Some(info),
             });
         } else if is_dir {
@@ -122,6 +129,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
                 children: scan_dir(root, &full)?,
                 modified_ms,
                 created_ms,
+                fingerprint,
                 book: None,
             });
         } else if let (true, Some((stem, _))) = (file_type.is_file(), doctype::split(&name)) {
@@ -132,6 +140,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
                 children: Vec::new(),
                 modified_ms,
                 created_ms,
+                fingerprint,
                 book: None,
             });
         } else if file_type.is_file() && doctype::is_image_name(&name) {
@@ -143,6 +152,7 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
                 children: Vec::new(),
                 modified_ms,
                 created_ms,
+                fingerprint,
                 book: None,
             });
         }
@@ -163,10 +173,7 @@ fn scan_book(root: &Path, dir: &Path) -> Result<(Vec<TreeNode>, BookInfo), Strin
     let mut sheets = Vec::with_capacity(layout.sheets.len());
     for file in &layout.sheets {
         let full = dir.join(file);
-        let (modified_ms, created_ms) = match fs::metadata(&full) {
-            Ok(m) => (to_ms(m.modified()), to_ms(m.created())),
-            Err(_) => (None, None),
-        };
+        let (modified_ms, created_ms, fingerprint) = scan_times(fs::metadata(&full));
         sheets.push(TreeNode {
             name: doctype::display_name(file).to_string(),
             path: rel_of(root, &full)?,
@@ -174,6 +181,7 @@ fn scan_book(root: &Path, dir: &Path) -> Result<(Vec<TreeNode>, BookInfo), Strin
             children: Vec::new(),
             modified_ms,
             created_ms,
+            fingerprint,
             book: None,
         });
     }

@@ -22,16 +22,29 @@ const tags = ref<TagCount[]>([]);
 const expanded = ref(new Set<string>());
 const notes = ref<Record<string, NoteRef[]>>({});
 
-async function load() {
-  if (!vault.root || !search.ready) return;
-  try {
-    tags.value = await api.tags(vault.root);
-    for (const t of expanded.value) await loadNotes(t);
-  } catch (e) {
-    useNoticeStore().report("读取标签失败", e);
+let generation = 0;
+const loading = ref(new Set<string>());
+watch([() => vault.root, () => search.version, () => search.ready], async ([root, , ready], previous) => {
+  const id = ++generation;
+  if (root !== previous?.[0] || !ready) {
+    tags.value = [];
+    expanded.value.clear();
+    notes.value = {};
   }
-}
-watch(() => [search.version, search.ready], load, { immediate: true });
+  loading.value.clear();
+  if (!root || !ready) return;
+  try {
+    const list = await api.tags(root);
+    if (generation !== id) return;
+    tags.value = list;
+    for (const t of expanded.value) {
+      if (id !== generation) return;
+      await loadNotes(t);
+    }
+  } catch (e) {
+    if (generation === id) useNoticeStore().report("读取标签失败", e);
+  }
+}, { immediate: true });
 
 /** 按 `/` 组成层级；数量为直接带该标签的笔记数，展开后列出含子标签在内的全部笔记 */
 const treeData = computed(() => {
@@ -69,23 +82,23 @@ const rows = computed(() => {
 });
 
 async function loadNotes(tag: string) {
-  if (!vault.root) return;
-  notes.value = { ...notes.value, [tag]: await api.tagNotes(vault.root, tag) };
+  if (!vault.root || loading.value.has(tag)) return;
+  const id = generation;
+  loading.value.add(tag);
+  try {
+    const result = await api.tagNotes(vault.root, tag);
+    if (generation === id && expanded.value.has(tag)) notes.value[tag] = result;
+  } catch (e) {
+    if (generation === id) useNoticeStore().report("读取标签下的笔记失败", e);
+  } finally {
+    if (generation === id) loading.value.delete(tag);
+  }
 }
 
-async function toggle(tag: string) {
-  const next = new Set(expanded.value);
-  if (next.has(tag)) {
-    next.delete(tag);
-  } else {
-    next.add(tag);
-    try {
-      await loadNotes(tag);
-    } catch (e) {
-      useNoticeStore().report("读取标签下的笔记失败", e);
-    }
-  }
-  expanded.value = next;
+function toggle(tag: string) {
+  if (expanded.value.delete(tag)) return;
+  expanded.value.add(tag);
+  void loadNotes(tag);
 }
 </script>
 
@@ -100,6 +113,7 @@ async function toggle(tag: string) {
           <span class="row-count">{{ node.count || "" }}</span>
         </li>
         <template v-if="expanded.has(node.full)">
+          <li v-if="loading.has(node.full) && !notes[node.full]" class="side-hint">正在读取…</li>
           <li
             v-for="n in notes[node.full] ?? []"
             :key="node.full + n.path"
@@ -110,6 +124,7 @@ async function toggle(tag: string) {
             :title="n.path"
             @click="tabs.open(n.path, { preview: true })"
             @dblclick="tabs.open(n.path)"
+            @keydown.enter.prevent="tabs.open(n.path)"
           >
             <span class="spacer" />
             <Icon name="file" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type SearchHit } from "../../lib/api";
 import Icon from "../Icon.vue";
 import { docKind } from "../../lib/doctype";
@@ -35,10 +35,19 @@ async function run(q: string) {
   }
 }
 
-watch(query, (q) => {
+function reset() {
+  ++seq;
   clearTimeout(timer);
-  timer = window.setTimeout(() => run(q.trim()), 200);
-});
+  hits.value = [];
+  searched.value = "";
+  error.value = "";
+}
+
+watch([query, () => store.root], ([q, root]) => {
+  reset();
+  if (root && q.trim()) timer = window.setTimeout(() => run(q.trim()), 200);
+}, { flush: "sync" });
+onBeforeUnmount(reset);
 
 onMounted(() => box.value?.focus());
 
@@ -83,6 +92,7 @@ function iconOf(path: string): IconName {
         </button>
       </template>
       <div v-else-if="searched" class="m-empty">没有找到“{{ searched }}”</div>
+      <div v-else class="m-empty" role="status">正在搜索…</div>
     </div>
   </div>
 </template>

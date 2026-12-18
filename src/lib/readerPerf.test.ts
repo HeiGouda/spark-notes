@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error foliate-js 的浏览器模块没有声明文件
+import { search } from "../../vendor/foliate-js/search.js";
 import { pagesToPaint, samePaintScale, samePixelBox, submittedFindQuery } from "./readerPerf";
 
 describe("阅读排版不要跟着观察器空转", () => {
@@ -36,5 +38,18 @@ describe("查找在提交之前不扫书", () => {
     expect(submittedFindQuery("正文", false)).toBeNull();
     expect(submittedFindQuery("  正文  ", true)).toBe("正文");
     expect(submittedFindQuery("   ", true)).toBeNull();
+  });
+});
+
+describe("书内正文查找", () => {
+  it("跨文本节点、命中最后一个字符时仍然能生成正确摘要", () => {
+    const [hit] = [...search(["起点甲", "乙", "丙"], "甲乙丙", { locales: "zh-CN" })];
+    expect(hit.excerpt.match).toBe("甲乙丙");
+    expect(hit.range).toEqual({ startIndex: 0, startOffset: 2, endIndex: 2, endOffset: 1 });
+  });
+
+  it("重复字符允许重叠，带重音的内容仍按原匹配规则处理", () => {
+    expect([...search(["ab", "aba"], "ABA", { locales: "en" })]).toHaveLength(2);
+    expect([...search(["café"], "cafe", { locales: "en" })]).toHaveLength(1);
   });
 });

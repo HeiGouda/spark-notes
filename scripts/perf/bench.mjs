@@ -16,6 +16,9 @@ if (!EXE || !VAULT || !["vault", "idle", "empty"].includes(MODE)) {
   console.error("用法：node scripts/perf/bench.mjs <Spark.exe> <测试笔记库> [vault|idle|empty]");
   process.exit(1);
 }
+if (MODE !== "empty" && !fs.statSync(VAULT, { throwIfNoEntry: false })?.isDirectory()) {
+  throw new Error(`找不到测试笔记库：${VAULT}`);
+}
 const PORT = 9333;
 const SETTINGS = path.join(process.env.APPDATA, "com.spark.app", "settings.json");
 const BACKUP = `${SETTINGS}.perf-backup`;
@@ -96,6 +99,11 @@ function memory(pid) {
   return { privateMB: sum("privateMB"), workingSetMB: sum("workingSetMB"), processes: rows };
 }
 
+// 窗口没有创建、WebView2 未响应等异常不能让测试一直挂住。
+setTimeout(() => {
+  console.error("等待性能验收超时，请检查测试目录和 WebView2 启动状态");
+  process.exit(1);
+}, 120_000).unref();
 const firstRun = MODE === "vault" && !fs.existsSync(path.join(VAULT, ".ttnote", "cache", "index.db"));
 writeSettings();
 const t0 = performance.now();
@@ -109,10 +117,12 @@ await cdp.open();
 
 const result = { mode: MODE };
 // 冷启动：直到文件树出现（打开了笔记库）或空状态出现
-const readySel = MODE === "empty" ? ".side-empty" : ".tree .row";
+const readySel = MODE === "empty" ? ".main-empty" : ".tree .row";
 for (;;) {
   const ok = await cdp.eval(`!!document.querySelector(${JSON.stringify(readySel)})`).catch(() => false);
   if (ok) break;
+  const error = await cdp.eval(`document.querySelector(".side-error")?.textContent`).catch(() => "");
+  if (error) throw new Error(error);
   await sleep(10);
 }
 result.coldStartMs = Math.round(performance.now() - t0);
@@ -130,7 +140,7 @@ if (MODE === "vault") {
       row.click();
       for (;;) {
         await new Promise((r) => requestAnimationFrame(r));
-        const pm = document.querySelector('.pm');
+        const pm = [...document.querySelectorAll('.pm')].find(el => el.offsetHeight);
         if (pm && pm.textContent.length > 100000) return Math.round(performance.now() - t);
         if (performance.now() - t > 10000) return -1;
       }
@@ -161,7 +171,7 @@ if (MODE === "vault") {
     row.click();
     for (;;) {
       await new Promise((r) => requestAnimationFrame(r));
-      const pm = document.querySelector('.pm');
+      const pm = [...document.querySelectorAll('.pm')].find(el => el.offsetHeight);
       if (pm && pm.textContent.includes('fn main')) return Math.round(performance.now() - t);
       if (performance.now() - t > 10000) return -1;
     }
@@ -173,7 +183,7 @@ if (MODE === "vault") {
     row.click();
     for (;;) {
       await new Promise((r) => requestAnimationFrame(r));
-      const pm = document.querySelector('.pm');
+      const pm = [...document.querySelectorAll('.pm')].find(el => el.offsetHeight);
       if (pm && pm.textContent.length > 100000) return Math.round(performance.now() - t);
       if (performance.now() - t > 10000) return -1;
     }
@@ -184,7 +194,7 @@ if (MODE === "vault") {
     const row = [...document.querySelectorAll('.tree .row')].find((r) => r.textContent.trim() === '大笔记');
     row.click();
     await new Promise((r) => setTimeout(r, 800));
-    const pm = document.querySelector('.pm');
+    const pm = [...document.querySelectorAll('.pm')].find(el => el.offsetHeight);
     pm.focus();
     const sel = window.getSelection(); sel.selectAllChildren(pm.querySelector('p')); sel.collapseToEnd();
     window.__frames = []; let last = performance.now(); window.__rec = true;

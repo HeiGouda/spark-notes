@@ -4,6 +4,7 @@ import { InputRule } from "@milkdown/kit/prose/inputrules";
 import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import type { Node as PmNode } from "@milkdown/kit/prose/model";
+import { positionEditorMenu } from "./popups";
 import { linkDisplay } from "../lib/links";
 
 /**
@@ -180,11 +181,19 @@ class Suggest {
   searchTimer = 0;
   searchSeq = 0;
 
+  private reposition = () => {
+    if (!this.pending || !this.visible) return;
+    const at = this.view.coordsAtPos(this.pending.from);
+    positionEditorMenu(this.el, at, 320);
+  };
+
   constructor(private view: EditorView, private host: WikiHost) {
     this.el = document.createElement("div");
     this.el.className = "menu wiki-suggest";
     this.el.addEventListener("mousedown", (e) => e.preventDefault());
     document.body.append(this.el);
+    view.dom.closest(".editor")?.addEventListener("scroll", this.reposition, { passive: true });
+    window.addEventListener("resize", this.reposition);
     this.hide();
   }
 
@@ -208,10 +217,8 @@ class Suggest {
       this.render();
       this.scheduleSearch(p.query);
     }
-    const at = view.coordsAtPos(p.from);
-    this.el.style.left = `${Math.min(at.left, window.innerWidth - 300)}px`;
-    this.el.style.top = `${at.bottom + 4}px`;
     this.el.style.display = "block";
+    this.reposition();
   }
 
   scheduleSearch(query: string) {
@@ -229,12 +236,14 @@ class Suggest {
         if (seq !== this.searchSeq) return;
         this.contentError = `正文搜索失败：${e instanceof Error ? e.message : String(e)}`;
         this.render();
+        this.reposition();
         return;
       }
       if (seq !== this.searchSeq || this.pending?.query !== query) return;
       const seen = new Set(this.titleItems.map((t) => t.path ?? t.value));
       this.contentItems = hits.filter((h) => !seen.has(h.path ?? h.value)).slice(0, room);
       this.render();
+      this.reposition();
     }, CONTENT_DELAY);
   }
 
@@ -317,6 +326,8 @@ class Suggest {
 
   destroy() {
     this.hide();
+    window.removeEventListener("resize", this.reposition);
+    this.view.dom.closest(".editor")?.removeEventListener("scroll", this.reposition);
     this.el.remove();
   }
 }
@@ -331,7 +342,7 @@ function suggestPlugin(host: WikiHost) {
     },
     props: {
       handleKeyDown: (_view, e) => {
-        if (!suggest?.visible) return false;
+        if (!suggest?.visible || e.isComposing) return false;
         if (e.key === "ArrowDown") suggest.move(1);
         else if (e.key === "ArrowUp") suggest.move(-1);
         else if ((e.key === "Enter" || e.key === "Tab") && suggest.items.length) suggest.choose();

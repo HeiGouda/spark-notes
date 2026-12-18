@@ -148,6 +148,40 @@ async function removeNode(n: TreeNode) {
 
 /* 下拉刷新：列表在顶部时往下拖超过 100px 松手 */
 const scroller = ref<HTMLElement | null>(null);
+// 常规目录保留原布局，长列表只挂载视口两侧的少量缓冲行。
+const head = ref<HTMLElement | null>(null);
+const step = ref(57);
+const first = ref(0);
+const count = ref(36);
+const windowed = computed(() => visible.value.length > 200);
+const rows = computed(() => windowed.value ? visible.value.slice(first.value, first.value + count.value) : visible.value);
+
+function updateWindow() {
+  const el = scroller.value;
+  if (!el || !head.value) return;
+  const top = Math.max(0, el.scrollTop - head.value.offsetTop);
+  first.value = Math.min(Math.max(0, visible.value.length - count.value), Math.max(0, Math.floor(top / step.value) - 8));
+}
+
+watch(head, (marker, _, cleanup) => {
+  const el = scroller.value;
+  if (!el || !marker) return;
+  const measure = () => {
+    step.value = el.querySelector<HTMLElement>(".file-row")?.getBoundingClientRect().height || 57;
+    count.value = Math.ceil(el.clientHeight / step.value) + 16;
+    updateWindow();
+  };
+  const observer = new ResizeObserver(measure);
+  observer.observe(el);
+  measure();
+  cleanup(() => observer.disconnect());
+}, { flush: "post" });
+
+watch(visible, () => {
+  if (!windowed.value) first.value = 0;
+  else updateWindow();
+}, { flush: "post" });
+
 const pull = ref(0);
 let startY: number | null = null;
 
@@ -162,7 +196,12 @@ function onTouchMove(e: TouchEvent) {
 }
 
 function onTouchEnd() {
-  if (startY != null && pull.value > 100) void store.runSync();
+  if (startY != null && pull.value > 100 && store.current && store.sync.state !== "running") void store.runSync();
+  onTouchCancel();
+}
+
+function onTouchCancel() {
+  holdEnd();
   startY = null;
   pull.value = 0;
 }
@@ -190,10 +229,11 @@ function onTouchEnd() {
     <div
       ref="scroller"
       class="scroll"
+      @scroll.passive="updateWindow"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
       @touchend="onTouchEnd"
-      @touchcancel="onTouchEnd"
+      @touchcancel="onTouchCancel"
     >
       <div v-if="store.current" class="ptr" :style="{ height: Math.min(pull * 0.5, 56) + 'px', transition: pull ? 'none' : '' }">
         {{ pull > 100 ? "松开刷新" : "下拉刷新" }}
@@ -234,7 +274,8 @@ function onTouchEnd() {
           <button :aria-pressed="showingFavorites" @click="filter = 'star'">收藏</button>
           <button v-if="!showingFavorites" class="ib" title="文件排序" @click="sorting = true"><Icon name="sort" /></button>
         </div>
-        <button v-for="n in visible" :key="n.path" class="row file-row" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
+        <div v-if="windowed" ref="head" aria-hidden="true" :style="{ height: first * step + 'px' }" />
+        <button v-for="(n, i) in rows" :key="n.path" class="row file-row" :aria-setsize="visible.length" :aria-posinset="first + i + 1" @click="openNode(n)" @pointerdown="holdStart(n)" @pointerup="holdEnd" @pointerleave="holdEnd" @pointercancel="holdEnd" @contextmenu.prevent="canDelete(n) && (menu = n)">
           <FolderStamp v-if="isFolder(n)" :appearance="styleOf(store.folderStyles, n.path)" />
           <span v-else class="ic"><Icon :name="iconOf(n)" :size="20" /></span>
           <span class="main">
@@ -246,6 +287,7 @@ function onTouchEnd() {
             <span v-else-if="favSet.has(n.path)" class="star"><Icon name="star" :size="14" /></span>
           </span>
         </button>
+        <div v-if="windowed" aria-hidden="true" :style="{ height: Math.max(0, visible.length - first - rows.length) * step + 'px' }" />
         <div v-if="!visible.length" class="m-empty">{{ showingFavorites ? "在电脑上收藏笔记后，同步到这里查看" : path ? "这个文件夹是空的" : "云端目录里还没有笔记" }}</div>
       </template>
       </template>

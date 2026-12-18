@@ -20,7 +20,7 @@
 .search-entry kbd { font: 12px "Segoe UI", sans-serif }
 .side-foot { height: 62px; gap: 2px }
 .tree-head { min-height: 34px; gap: 2px }
-.tree[role=tree] { padding: 0 var(--side-pad) 10px; scrollbar-width: thin }
+.tree[role=tree] { --tree-step: 36px; position: relative; padding: 0 var(--side-pad) 10px; scrollbar-width: thin }
 .tree[role=tree] .tree-node { position: relative; padding: 0 10px 0 12px; gap: 8px; height: 34px; font-size: 13.5px; margin: 1px 0 }
 .tree[role=tree] .tree-node.is-folder { font-size: 14.5px; font-weight: 620; height: 42px; gap: 10px; padding-left: 0; color: var(--ink); margin: 0 }
 .stamp-action { display: inline-flex; background: transparent; border: none; cursor: pointer; border-radius: 8px }
@@ -182,6 +182,7 @@
   .search-entry { min-height: 35px; margin: 10px 0 8px }
   .quick-views .row { height: 34px; font-size: 13.5px }
   .tree-head { min-height: 30px; margin-bottom: 1px }
+  .tree[role=tree] { --tree-step: 32px }
   .tree[role=tree] .tree-node { height: 30px; font-size: 13px }
   .tree[role=tree] .tree-node.is-folder { height: 37px; font-size: 14px; gap: 7px }
   .tree-node .folder-stamp { width: 24px; height: 24px; border-radius: 7px }
@@ -217,4 +218,13 @@
   .tree[role=tree] .tree-node, .tree[role=tree] .tree-node.is-folder { height: 31px }
   .side-create .write { padding-left: 5px }
   .quick-views .row { padding-inline: 0 }
+}
+
+/* 大目录的滚动占位和实际行距使用同一尺寸。 */
+.tree[role=tree] .tree-node.is-windowed {
+  position: absolute;
+  left: calc(var(--side-pad) + min(var(--d) * 20px, 45%));
+  right: var(--side-pad);
+  height: calc(var(--tree-step) - 2px);
+  margin: 1px 0;
 }

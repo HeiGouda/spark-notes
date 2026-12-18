@@ -80,3 +80,6 @@
 .name-flow { color: var(--md-link); }
 .name-image { color: var(--md-task); }
 .name-book { color: var(--md-tag); }
+
+/* 桌面与移动端的长对话共用入口。 */
+.thread-earlier { display: block; margin: 8px auto; border: 0; border-radius: 6px; padding: 8px 12px; background: var(--hover); color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer }

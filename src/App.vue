@@ -7,6 +7,9 @@ import { ask, message } from "@tauri-apps/plugin-dialog";
 import { detachedLaunch } from "./lib/detach";
 import Icon from "./components/Icon.vue";
 import IconSprite from "./components/IconSprite.vue";
+import ToolPanel from "./desktop/ToolPanel.vue";
+import { panel } from "./desktop/tools";
+import { confirmTimerExit } from "./desktop/clock";
 import TitleBar from "./components/TitleBar.vue";
 import Sidebar from "./components/Sidebar.vue";
 import FormatToolbar from "./components/FormatToolbar.vue";
@@ -20,6 +23,7 @@ import { dispatchShortcut, runCommand } from "./lib/commands";
 import { imageLightboxOpen } from "./editor/imageLightbox";
 import { isMac } from "./lib/platform";
 import { useSettingsStore } from "./stores/settings";
+import { useEditorStore } from "./stores/editor";
 import { useTabsStore } from "./stores/tabs";
 import { useVaultStore } from "./stores/vault";
 import { useBookStore } from "./stores/book";
@@ -78,6 +82,9 @@ const imageShown = computed(() => tabs.active?.kind === "image");
 
 /** 最近看过的笔记继续留着编辑器，切回来不用重新解析长文，滚动位置也还在。恢复会话时会连续激活每一篇，那段时间先不建 */
 const WARM_NOTES = 8;
+const editors = useEditorStore();
+// 大文档的 DOM 远大于原始文本。未编辑的长文只留最近一篇，保留有撤销记录的编辑器。
+const LONG_NOTE = 200_000;
 const warmNotes = ref<string[]>([]);
 watch(
   () => [tabs.activePath, tabs.restoring] as const,
@@ -87,7 +94,14 @@ watch(
     const tab = tabs.tabs.find((t) => t.path === path);
     if (!tab || tab.kind !== "note") return;
     const next = [path, ...warmNotes.value.filter((p) => p !== path)];
-    warmNotes.value = next.slice(0, WARM_NOTES);
+    let keptLong = false;
+    warmNotes.value = next.slice(0, WARM_NOTES).filter(p => {
+      const note = tabs.tabs.find(t => t.path === p);
+      if (!note || note.body.length < LONG_NOTE) return true;
+      const keep = !keptLong || note.status !== "saved" || editors.hasHistory(p);
+      keptLong = true;
+      return keep;
+    });
   },
   { immediate: true },
 );
@@ -107,7 +121,7 @@ const shownNotes = computed(() => {
 /** 捕获阶段处理应用级快捷键，先于编辑器自身的按键映射 */
 function onKeyDown(e: KeyboardEvent) {
   // 灯箱开着时按键只留给灯箱（它自己在捕获阶段关掉 Esc）
-  if (imageLightboxOpen() || document.querySelector(".folder-dialog[open]")) return;
+  if (panel.value || imageLightboxOpen() || document.querySelector(".folder-dialog[open]")) return;
   // 快捷键弹窗正在录入组合键时，按键交给弹窗
   if (ui.recording) return;
   const inBook = e.target instanceof Element && !!e.target.closest(".book-page, .book-find");
@@ -158,14 +172,17 @@ onMounted(async () => {
     const lastWindow = (await getAllWindows()).length <= 1;
     if (detached && !lastWindow) return;
     const gitErr = await useGitStore().commitOnExit();
-    if (!gitErr) return;
+    if (!gitErr) {
+      if (!(await confirmTimerExit())) event.preventDefault();
+      return;
+    }
     const quit = await ask(`${gitErr}。仍要退出吗？`, {
       title: "Spark",
       kind: "warning",
       okLabel: "仍要退出",
       cancelLabel: "取消",
     });
-    if (!quit) event.preventDefault();
+    if (!quit || !(await confirmTimerExit())) event.preventDefault();
   });
   // macOS 菜单栏的“退出”（Cmd+Q）
   unlistenQuit = await listen("app-quit-requested", () => {
@@ -224,6 +241,7 @@ onBeforeUnmount(() => {
       </main>
     </div>
   </div>
+  <ToolPanel v-if="panel" />
   <ContextMenu />
   <CommandPalette />
   <LinkPopover />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, nextTick, ref, watch } from "vue";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import FolderStamp from "./FolderStamp.vue";
 import { styleOf } from "../lib/folderStyle";
@@ -18,7 +19,7 @@ import { newItems } from "../lib/newMenu";
 import { bookOf } from "../lib/book";
 import { useMindGenStore } from "../stores/mindGen";
 
-defineProps<{ nodes: TreeNode[]; depth: number }>();
+const props = defineProps<{ nodes: TreeNode[]; depth: number }>();
 const emit = defineEmits<{ appearance: [node: TreeNode] }>();
 const vault = useVaultStore();
 const tabs = useTabsStore();
@@ -26,6 +27,91 @@ const ctxMenu = useContextMenuStore();
 
 /** 表格簿在磁盘上是文件夹，但在文件树里像文件一样不能展开：点击打开它，停在上次看的那张表 */
 const isFolder = (node: TreeNode) => node.isDir && !node.book;
+
+// 小目录保留原有嵌套树和连线；只对展开后超过阈值的树做窗口渲染。
+const spacer = ref<HTMLElement | null>(null);
+const scrollTop = ref(0);
+const height = ref(800);
+const focused = ref<string | null>(null);
+const rowHeight = ref(34);
+const windowed = computed(() => {
+  if (props.depth !== 0) return null;
+  const rows: { node: TreeNode; depth: number }[] = [];
+  const positions = new Map<string, number>();
+  function visit(nodes: TreeNode[], depth: number) {
+    for (const node of nodes) {
+      positions.set(node.path, rows.length);
+      rows.push({ node, depth });
+      if (isFolder(node) && vault.expanded.has(node.path)) visit(node.children, depth + 1);
+    }
+  }
+  visit(props.nodes, 0);
+  return rows.length > 250 ? { rows, positions } : null;
+});
+
+watch(spacer, (el, _, cleanup) => {
+  const tree = el?.parentElement;
+  if (!tree) return;
+  const scroll = () => { scrollTop.value = tree.scrollTop; };
+  const measure = () => {
+    const oldStep = rowHeight.value;
+    const active = tree.querySelector<HTMLElement>(".is-active");
+    const visible = active && active.offsetTop >= tree.scrollTop && active.offsetTop < tree.scrollTop + height.value;
+    height.value = tree.clientHeight;
+    rowHeight.value = parseFloat(getComputedStyle(tree).getPropertyValue("--tree-step")) || 34;
+    if (oldStep !== rowHeight.value || visible) void nextTick(() => {
+      if (visible) active.scrollIntoView({ block: "nearest" });
+      else tree.scrollTop = tree.scrollTop * rowHeight.value / oldStep;
+      scroll();
+    });
+    scroll();
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(tree);
+  tree.addEventListener("scroll", scroll, { passive: true });
+  cleanup(() => {
+    observer.disconnect();
+    tree.removeEventListener("scroll", scroll);
+  });
+}, { flush: "post" });
+
+const rows = computed(() => {
+  const list = windowed.value;
+  if (!list) return props.nodes.map(node => ({ node, depth: props.depth, offset: 0 }));
+  const start = Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - 8);
+  const end = Math.min(list.rows.length, Math.ceil((scrollTop.value + height.value) / rowHeight.value) + 8);
+  const indices = new Set<number>();
+  for (let i = start; i < end; i++) indices.add(i);
+  // 让侧栏能定位未滚入视口的当前项，拖拽、改名和键盘焦点也不能因滚动被卸载。
+  const active = tabs.activePath && (bookOf(tabs.activePath) ?? tabs.activePath);
+  for (const path of [active, vault.renaming, dragging.value, focused.value]) {
+    const i = path ? list.positions.get(path) : undefined;
+    if (i !== undefined) indices.add(i);
+  }
+  return [...indices].sort((a, b) => a - b).map(i => ({ ...list.rows[i], offset: i * rowHeight.value }));
+});
+
+async function moveFocus(el: HTMLElement, node: TreeNode, key: string) {
+  const tree = el.closest<HTMLElement>("[role=tree]");
+  if (!tree) return;
+  const list = windowed.value;
+  const direction = key === "ArrowDown" ? 1 : -1;
+  if (list) {
+    const from = list.positions.get(node.path);
+    if (from === undefined) return;
+    const next = key === "Home" ? 0 : key === "End" ? list.rows.length - 1 : from + direction;
+    const target = list.rows[next];
+    if (!target) return;
+    focused.value = target.node.path;
+    await nextTick();
+    tree.querySelector<HTMLElement>(`[aria-posinset="${next + 1}"]`)?.focus();
+  } else {
+    const items = [...tree.querySelectorAll<HTMLElement>(".tree-node")];
+    const next = key === "Home" ? 0 : key === "End" ? items.length - 1 : items.indexOf(el) + direction;
+    items[next]?.focus();
+  }
+}
 
 function nameClass(node: TreeNode) {
   return isFolder(node) ? undefined : fileNameClass(node.path, !!node.book);
@@ -43,8 +129,11 @@ function dblclick(node: TreeNode) {
 }
 
 function onKey(e: KeyboardEvent, node: TreeNode) {
-  if (vault.renaming) return;
-  if (e.key === "Enter") {
+  if (vault.renaming || e.isComposing || e.ctrlKey || e.altKey) return;
+  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+    e.preventDefault();
+    void moveFocus(e.currentTarget as HTMLElement, node, e.key);
+  } else if (e.key === "Enter") {
     e.preventDefault();
     if (isFolder(node)) vault.toggle(node.path);
     else void tabs.open(node.path);
@@ -114,6 +203,7 @@ async function commitRename(node: TreeNode, input: HTMLInputElement) {
 
 function onRenameKey(e: KeyboardEvent, node: TreeNode) {
   e.stopPropagation();
+  if (e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
     void commitRename(node, e.target as HTMLInputElement);
@@ -206,7 +296,8 @@ function dropClass(node: TreeNode) {
 </script>
 
 <template>
-  <template v-for="node in nodes" :key="node.path">
+  <li v-if="windowed" ref="spacer" aria-hidden="true" :style="{ height: windowed.rows.length * rowHeight + 'px', pointerEvents: 'none' }" />
+  <template v-for="{ node, depth: level, offset } in rows" :key="node.path">
     <li
       class="row tree-node"
       :class="[
@@ -215,10 +306,16 @@ function dropClass(node: TreeNode) {
           'is-selected': node.path === vault.selected,
           'is-dragging': node.path === dragging,
           'is-folder': isFolder(node),
+          'is-windowed': !!windowed,
         },
         dropClass(node),
       ]"
-      :style="{ '--d': depth }"
+      :style="{ '--d': level, top: windowed ? offset + 'px' : undefined }"
+      :aria-level="level + 1"
+      :aria-posinset="windowed ? offset / rowHeight + 1 : undefined"
+      :aria-setsize="windowed?.rows.length"
+      @focusin="focused = node.path"
+      @focusout="focused === node.path && (focused = null)"
       role="treeitem"
       :aria-expanded="isFolder(node) ? vault.expanded.has(node.path) : undefined"
       tabindex="0"
@@ -253,7 +350,7 @@ function dropClass(node: TreeNode) {
       <span v-if="!node.isDir && DOC_TAG[docKind(node.path) ?? 'note']" class="kind-tag">{{ DOC_TAG[docKind(node.path) ?? 'note'] }}</span>
       <Icon v-if="vault.favorites.has(node.path)" class="star" name="star" sm />
     </li>
-    <ul v-if="isFolder(node) && vault.expanded.has(node.path)" role="group" class="tree-branch">
+    <ul v-if="!windowed && isFolder(node) && vault.expanded.has(node.path)" role="group" class="tree-branch">
       <TreeRows :nodes="node.children" :depth="depth + 1" @appearance="emit('appearance', $event)" />
     </ul>
   </template>

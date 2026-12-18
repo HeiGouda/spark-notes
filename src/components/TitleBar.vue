@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { labels } from "../desktop/tools";
+import { timer, timeText, phases } from "../desktop/clock";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import Icon from "./Icon.vue";
@@ -34,7 +36,12 @@ const win = getCurrentWindow();
 const menuOpen = ref(false);
 const menuHost = ref<HTMLElement | null>(null);
 
+const toolsOpen = ref(false);
+const toolsHost = ref<HTMLElement | null>(null);
+const toolItems: MenuEntry[] = Object.entries(labels).map(([key, label]) => ({ kind: "item", label, command: "tool." + key }));
+
 const MENU: MenuEntry[] = [
+  { kind: "sub", label: "工具", items: toolItems },
   {
     kind: "sub", label: "文件", items: [
       { kind: "item", label: "新建笔记", command: "file.newNote" },
@@ -110,6 +117,7 @@ const syncHost = ref<HTMLElement | null>(null);
 const syncMenu = ref<{ x: number; y: number } | null>(null);
 
 function onDocDown(e: MouseEvent) {
+  if (!toolsHost.value?.contains(e.target as Node)) toolsOpen.value = false;
   if (tabListOpen.value && !tabListHost.value?.contains(e.target as Node)) tabListOpen.value = false;
   if (menuOpen.value && menuHost.value && !menuHost.value.contains(e.target as Node)) menuOpen.value = false;
   if (syncMenu.value && syncHost.value && !syncHost.value.contains(e.target as Node)) syncMenu.value = null;
@@ -371,6 +379,11 @@ function onEsc(e: KeyboardEvent) {
     <button v-if="!bare && vault.root" class="btn tab-add" :title="tipFor('新建笔记', 'file.newNote')" :disabled="!vault.root" @click="run('file.newNote')"><Icon name="plus" /></button>
     <div class="tb-drag" data-tauri-drag-region />
     <div class="tb-right" data-tauri-drag-region>
+      <button v-if="timer.duration||timer.done" class="tool-clock" @click="run('tool.timer')">{{timer.done || (timer.left?'已暂停':phases[timer.phase])+' '+timeText}}</button>
+      <div ref="toolsHost" style="position:relative" @keydown.esc="toolsOpen = false">
+        <button class="btn" title="工具" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect v-for="i in 4" :key="i" :x="3+((i-1)%2)*10" :y="i>2?13:3" width="7" height="7" rx="2"/></svg></button>
+        <MenuList v-if="toolsOpen" style="right:0;left:auto;top:36px" :items="toolItems" @mousedown.prevent @done="toolsOpen=false"/>
+      </div>
       <div v-if="!bare" ref="syncHost" class="sync-host">
         <button class="btn sync" :class="{ 'is-active': syncMenu }" :title="syncMenu ? undefined : !vault.root ? NEED_VAULT_FOR_SYNC : (webdav.mode === 'webdav' ? webdav.title : (gitSyncActive() ? git.syncTitle : '尚未配置同步\n点击打开同步设置'))" @click="onSync($event)">
           <template v-if="synced"><Icon name="cloud-ok" /><span class="sync-label">已同步</span></template>

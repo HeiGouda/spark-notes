@@ -120,6 +120,8 @@ export const useWebdavStore = defineStore("webdav", () => {
   let autoTimer: number | null = null;
   let lastAutoError = "";
   let seen = "";
+  let generation = 0;
+  let dirtyVersion = 0;
 
   const uploadCount = computed(() => (preview.value ? actionable(preview.value.upload) : 0));
   const downloadCount = computed(() => (preview.value ? actionable(preview.value.download) : 0));
@@ -177,30 +179,34 @@ export const useWebdavStore = defineStore("webdav", () => {
 
   async function attach(path: string) {
     if (seen === path) return;
+    reset();
     seen = path;
-    clearAuto();
-    failed.value = "";
-    preview.value = null;
-    localDirty.value = false;
+    const id = generation;
     try {
       const raw = await api.readConfig(path, "sync.json");
-      if (root() !== path) return;
+      if (id !== generation || root() !== path) return;
       configured.value = raw != null;
       const cfg = parseSyncConfig(raw);
       applyFields(cfg);
-      hasPassword.value = await api.webdavHasPassword(path);
+      const password = await api.webdavHasPassword(path);
+      if (id !== generation || root() !== path) return;
+      hasPassword.value = password;
       if (isLegacySyncConfig(raw)) {
         await api.writeConfig(path, "sync.json", serializeSyncConfig(cfg));
         useNoticeStore().inform("WebDAV 同步改成了手动：点标题栏的同步图标选择“上传”或“从云端同步”，执行前会列出要改动的文件。自动上传可在设置里打开。");
       }
     } catch (e) {
+      if (id !== generation || root() !== path) return;
       useNoticeStore().report("读取同步设置失败", e);
     }
-    if (mode.value === "webdav" && checkOnOpen.value && ready()) void check();
+    if (id === generation && root() === path && mode.value === "webdav" && checkOnOpen.value && ready()) void check();
   }
 
   function reset() {
+    generation++;
+    lastAutoError = "";
     seen = "";
+    applyFields(DEFAULTS);
     clearAuto();
     mode.value = "off";
     configured.value = false;
@@ -224,10 +230,17 @@ export const useWebdavStore = defineStore("webdav", () => {
 
   function applyConfig(cfg: SyncConfig) {
     configured.value = true;
-    const target = `${cfg.url}|${cfg.remoteDir}|${cfg.username}`;
-    const changed = target !== `${url.value}|${remoteDir.value}|${username.value}`;
+    const changed = cfg.mode !== mode.value || cfg.url !== url.value ||
+      cfg.remoteDir !== remoteDir.value || cfg.username !== username.value;
+    if (changed) {
+      generation++;
+      clearAuto();
+      cancelPlan();
+      busy.value = "";
+      failed.value = "";
+      preview.value = null;
+    }
     applyFields(cfg);
-    if (changed) preview.value = null;
     if (!cfg.autoUpload) clearAuto();
   }
 
@@ -243,27 +256,30 @@ export const useWebdavStore = defineStore("webdav", () => {
       return null;
     }
     if (busy.value) return null;
+    const id = generation;
+    const atStart = dirtyVersion;
     busy.value = "check";
     try {
       const p = await api.webdavPreview(path, url.value, remoteDir.value, username.value);
-      if (root() !== path) return null;
+      if (id !== generation || root() !== path) return null;
       preview.value = p;
-      localDirty.value = false;
+      if (atStart === dirtyVersion) localDirty.value = false;
       failed.value = "";
       if (manual) useNoticeStore().inform(downloadCount.value ? `云端有 ${downloadCount.value} 个更新` : "云端没有新内容");
       return p;
     } catch (e) {
-      if (root() !== path) return null;
+      if (id !== generation || root() !== path) return null;
       failed.value = e instanceof Error ? e.message : String(e);
       if (manual) useNoticeStore().report("检查云端失败", e);
       return null;
     } finally {
-      busy.value = "";
+      if (id === generation) busy.value = "";
     }
   }
 
   /** 手动上传或同步：先预览，有需要确认的文件时弹出清单，否则直接执行 */
   async function start(direction: SyncDirection) {
+    const id = generation;
     const path = root();
     if (!path) return;
     if (!ready()) {
@@ -275,7 +291,9 @@ export const useWebdavStore = defineStore("webdav", () => {
       useNoticeStore().report(direction === "upload" ? "上传失败" : "同步失败", "有笔记尚未保存");
       return;
     }
+    if (id !== generation || root() !== path) return;
     const p = await check();
+    if (id !== generation || root() !== path) return;
     if (!p) {
       if (failed.value) useNoticeStore().report(direction === "upload" ? "上传失败" : "同步失败", failed.value);
       return;
@@ -295,9 +313,11 @@ export const useWebdavStore = defineStore("webdav", () => {
   }
 
   async function confirmPlan(accept: string[], force: boolean) {
+    if (!planOpen.value || !planPreview.value) return;
+    const plan = planPreview.value;
     planOpen.value = false;
     await execute(planDirection.value, accept, force);
-    planPreview.value = null;
+    if (planPreview.value === plan) planPreview.value = null;
   }
 
   function cancelPlan() {
@@ -308,24 +328,25 @@ export const useWebdavStore = defineStore("webdav", () => {
   async function execute(direction: SyncDirection, accept: string[], force: boolean) {
     const path = root();
     if (!path || busy.value) return;
+    const id = generation;
     busy.value = direction;
     let report: SyncReport | null = null;
     try {
       report = await api.webdavRun(path, url.value, remoteDir.value, username.value, direction, accept, force);
-      if (root() !== path) return;
+      if (id !== generation || root() !== path) return;
       const text = syncNotice(direction, report);
       failed.value = report.errors[0] ?? "";
       if (report.errors.length) useNoticeStore().report(direction === "upload" ? "上传未完成" : "同步未完成", report.errors[0]);
       else useNoticeStore().inform(text);
       await afterRun(report);
     } catch (e) {
-      if (root() !== path) return;
+      if (id !== generation || root() !== path) return;
       failed.value = e instanceof Error ? e.message : String(e);
       useNoticeStore().report(direction === "upload" ? "上传失败" : "同步失败", e);
     } finally {
-      busy.value = "";
+      if (id === generation) busy.value = "";
     }
-    if (report) await check();
+    if (id === generation && report) await check();
   }
 
   /**
@@ -341,6 +362,7 @@ export const useWebdavStore = defineStore("webdav", () => {
 
   function scheduleAfterSave() {
     if (mode.value !== "webdav" || !seen) return;
+    dirtyVersion++;
     localDirty.value = true;
     if (!autoUpload.value || !ready()) return;
     clearAuto();
@@ -350,26 +372,29 @@ export const useWebdavStore = defineStore("webdav", () => {
   /** 只上传不需要确认的改动；需要确认的留给用户，图标上会标出 */
   async function runAutoUpload() {
     const path = root();
-    if (!path || busy.value || !autoUpload.value || !ready()) return;
-    if (!(await useTabsStore().flushAll())) return;
+    const id = generation;
+    if (!path || !autoUpload.value || !ready()) return;
+    if (busy.value) return scheduleAfterSave();
+    if (!(await useTabsStore().flushAll()) || id !== generation || root() !== path || !autoUpload.value) return;
+    if (busy.value) return scheduleAfterSave();
     busy.value = "upload";
     try {
       const report = await api.webdavRun(path, url.value, remoteDir.value, username.value, "upload", [], false);
-      if (root() !== path) return;
+      if (id !== generation || root() !== path) return;
       failed.value = report.errors[0] ?? "";
       lastAutoError = "";
       if (report.errors.length) useNoticeStore().report("自动上传未完成", report.errors[0]);
       await afterRun(report);
     } catch (e) {
-      if (root() !== path) return;
+      if (id !== generation || root() !== path) return;
       const msg = e instanceof Error ? e.message : String(e);
       failed.value = msg;
       if (msg !== lastAutoError) useNoticeStore().report("自动上传失败", e);
       lastAutoError = msg;
     } finally {
-      busy.value = "";
+      if (id === generation) busy.value = "";
     }
-    await check();
+    if (id === generation) await check();
   }
 
   return {

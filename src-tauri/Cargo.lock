@@ -3666,7 +3666,7 @@ dependencies = [
 
 [[package]]
 name = "spark"
-version = "3.6.4"
+version = "3.6.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",

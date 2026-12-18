@@ -36,7 +36,7 @@ async function generateMessage() {
   if (!root || !ai.ensureConfigured()) return;
   aiRunning.value = true;
   try {
-    await useTabsStore().flushAll();
+    if (!(await useTabsStore().flushAll()) || useVaultStore().root !== root) return;
     const d = await api.gitChangeDiff(root, diffCharLimit(ai.defaultBudget()));
     if (!d.files.length) {
       useNoticeStore().inform("没有改动");

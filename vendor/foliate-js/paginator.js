@@ -519,13 +519,7 @@ class View {
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
             documentElement.style[side] = `${this.#size}px`
-            if (this.#overlayer) {
-                this.#overlayer.element.style.margin = '0'
-                this.#overlayer.element.style.left = this.#vertical ? '0' : `${this.#size}px`
-                this.#overlayer.element.style.top = this.#vertical ? `${this.#size}px` : '0'
-                this.#overlayer.element.style[side] = `${expandedSize}px`
-                this.#overlayer.redraw()
-            }
+            this.#alignOverlayer()
         } else {
             const side = this.#vertical ? 'width' : 'height'
             const otherSide = this.#vertical ? 'height' : 'width'
@@ -600,20 +594,29 @@ class View {
             restoreScroll()
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
-            if (this.#overlayer) {
-                this.#overlayer.element.style.margin = padding
-                this.#overlayer.element.style.left = '0'
-                this.#overlayer.element.style.top = '0'
-                this.#overlayer.element.style[side] = `${expandedSize}px`
-                this.#overlayer.redraw()
-            }
+            this.#alignOverlayer()
         }
         this.onExpand()
         this.#noteBody()
     }
+    // The overlay can be attached after pagination has finished. In that
+    // case expand() skips unchanged dimensions, so align it on attach too.
+    #alignOverlayer() {
+        if (!this.#overlayer) return
+        const offset = this.#column ? this.#size : 0
+        Object.assign(this.#overlayer.element.style, {
+            margin: '0',
+            left: this.#vertical ? '0' : `${offset}px`,
+            top: this.#vertical ? `${offset}px` : '0',
+            width: this.#iframe.style.width,
+            height: this.#iframe.style.height,
+        })
+        this.#overlayer.redraw()
+    }
     set overlayer(overlayer) {
         this.#overlayer = overlayer
         this.#element.append(overlayer.element)
+        this.#alignOverlayer()
     }
     get overlayer() {
         return this.#overlayer

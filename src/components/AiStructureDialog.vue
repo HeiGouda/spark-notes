@@ -153,8 +153,11 @@ async function replace() {
   if (!e || !root || !path.value || editorStore.path !== path.value || issues.value.length) return;
   replacing.value = true;
   try {
-    await tabs.save(path.value);
-    await api.historySnapshot(root, path.value);
+    const target = path.value;
+    if (!(await tabs.save(target))) return;
+    if (root !== vault.root || e !== editorStore.editor || !ai.structureOpen) return;
+    await api.historySnapshot(root, target);
+    if (root !== vault.root || e !== editorStore.editor || !ai.structureOpen || target !== path.value) return;
     replaceAll(e, result.value);
     useNoticeStore().inform(undoKey.value ? `已替换为整理后的结构，可用 ${undoKey.value} 撤销` : "已替换为整理后的结构");
     close();

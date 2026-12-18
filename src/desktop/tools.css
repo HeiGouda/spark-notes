@@ -1,0 +1,79 @@
+.spark-tool {
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px var(--f-ui);
+}
+dialog.spark-tool {
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 20px;
+  width: min(580px, 93vw);
+  max-height: 90vh;
+  box-shadow: var(--shadow);
+}
+dialog.spark-tool.compact {
+  width: min(370px, 93vw);
+}
+dialog.spark-tool::backdrop {
+  background: #14161d42;
+}
+.tool-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+}
+.tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.spark-tool :is(button, select, input, textarea) {
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 7px 10px;
+  color: inherit;
+  background: var(--paper);
+  font: inherit;
+}
+.spark-tool button {
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.spark-tool button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.spark-tool button.chosen,
+.spark-tool button.chosen:hover {
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.spark-tool button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.spark-tool textarea {
+  resize: vertical;
+  line-height: 1.6;
+  user-select: text;
+}
+.spark-tool small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.tool-clock {
+  font: 12px var(--f-ui);
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 6px;
+}
+.tool-clock:hover {
+  color: #d96647;
+}

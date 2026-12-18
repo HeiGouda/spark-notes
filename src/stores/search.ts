@@ -15,6 +15,7 @@ export const useSearchStore = defineStore("search", () => {
   const syncing = ref(false);
   const ready = ref(false);
   let timer = 0;
+  let generation = 0;
   let suspended = 0;
   let pending = false;
   let running: Promise<void> | null = null;
@@ -30,14 +31,20 @@ export const useSearchStore = defineStore("search", () => {
       pending = true;
       return running;
     }
+    const id = generation;
+    clearTimeout(timer);
+    pending = false;
     syncing.value = true;
     running = api
       .indexSync(root)
       .then(() => {
+        if (generation !== id) return;
         ready.value = true;
         version.value++;
       })
-      .catch((e) => useNoticeStore().report("更新搜索索引失败", e))
+      .catch((e) => {
+        if (id === generation) useNoticeStore().report("更新搜索索引失败", e);
+      })
       .finally(() => {
         running = null;
         syncing.value = false;
@@ -62,10 +69,14 @@ export const useSearchStore = defineStore("search", () => {
       return await fn();
     } finally {
       suspended--;
+      if (!suspended && pending) schedule();
     }
   }
 
   function reset() {
+    generation++;
+    clearTimeout(timer);
+    pending = false;
     ready.value = false;
     version.value++;
   }

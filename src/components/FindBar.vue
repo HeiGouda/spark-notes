@@ -88,6 +88,7 @@ function go(delta: number) {
 }
 
 function onFindKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
     go(e.shiftKey ? -1 : 1);
@@ -98,6 +99,7 @@ function onFindKey(e: KeyboardEvent) {
 }
 
 function onReplaceKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
     replaceCurrent();

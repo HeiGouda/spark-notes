@@ -1,5 +1,11 @@
+<script lang="ts">
+import { diagramSessions, restoreCenter, useDiagramEdit, viewportCenter } from "../diagram/session";
+const sessions = diagramSessions<FlowDoc>();
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import type { Tab } from "../stores/tabs";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
 import Icon from "./Icon.vue";
 import DiagramFormatBar from "./DiagramFormatBar.vue";
 import DiagramCanvasMenu from "./DiagramCanvasMenu.vue";
@@ -29,8 +35,9 @@ import { useContextMenuStore } from "../stores/contextMenu";
 import { useSettingsStore } from "../stores/settings";
 import type { DiagramAction } from "../stores/diagram";
 
-const props = defineProps<{ doc: FlowDoc; readonly?: boolean; bare?: boolean; zoom: number }>();
+const props = defineProps<{ tab?: Tab; doc: FlowDoc; readonly?: boolean; bare?: boolean; zoom: number }>();
 const emit = defineEmits<{
+  typing: [pending: boolean];
   change: [text: string];
   zoom: [value: number];
   stats: [nodes: number, edges: number, selected: number];
@@ -89,31 +96,33 @@ function load(d: FlowDoc): FlowDoc {
   return copy;
 }
 
-const doc = shallowRef<FlowDoc>(load(props.doc));
+const restored = sessions.take(props.tab);
+const doc = shallowRef<FlowDoc>(restored?.doc ?? load(props.doc));
 const version = ref(0);
-const past: FlowDoc[] = [];
-const future: FlowDoc[] = [];
+const past = shallowReactive<FlowDoc[]>(restored?.past ?? []);
+const future = shallowReactive<FlowDoc[]>(restored?.future ?? []);
+
+function recordSnapshot(before: FlowDoc) {
+  past.push(before);
+  if (past.length > HISTORY) past.shift();
+  future.length = 0;
+}
 
 function commit() {
   version.value++;
   emit("change", serializeFlow(doc.value));
 }
 
-function snapshot() {
-  past.push(structuredClone(doc.value));
-  if (past.length > HISTORY) past.shift();
-  future.length = 0;
-}
-
 function mutate(fn: (d: FlowDoc) => void, record = true) {
   if (props.readonly) return;
-  if (record) snapshot();
+  if (editing.value) finishEdit(true);
+  if (record) recordSnapshot(structuredClone(doc.value));
   fn(doc.value);
   commit();
 }
 
 function fixSelection() {
-  nodeSel.value = nodeSel.value.filter((id) => findFlowNode(doc.value, id));
+  nodeSel.value = nodeSel.value.filter((id) => index.value.nodes.has(id));
   const s = selected.value;
   if (s?.type === "node" && !findFlowNode(doc.value, s.id)) {
     const last = nodeSel.value[nodeSel.value.length - 1];
@@ -143,6 +152,8 @@ function redo() {
 watch(
   () => props.doc,
   (d) => {
+    editing.value = null;
+    draft.value = "";
     doc.value = load(d);
     past.length = 0;
     future.length = 0;
@@ -165,8 +176,17 @@ const scheme = computed(() => {
   return schemeColors(doc.value.canvas.scheme, dark.value);
 });
 
+// 一次渲染共享索引，避免每画一条线或节点都扫描整个数组。
+const index = computed(() => {
+  void version.value;
+  return {
+    nodes: new Map(doc.value.nodes.map(n => [n.id, n])),
+    edges: new Map(doc.value.edges.map(e => [e.key, e])),
+  };
+});
+
 function nodeVars(b: FlowBox) {
-  const c = flowNodeColors(scheme.value, b.shape === "diamond", findFlowNode(doc.value, b.id)?.style, dark.value);
+  const c = flowNodeColors(scheme.value, b.shape === "diamond", index.value.nodes.get(b.id)?.style, dark.value);
   return { "--n-fill": c.fill, "--n-stroke": c.stroke, "--n-text": c.text };
 }
 
@@ -193,7 +213,7 @@ watch(
   () => [geo.value.minX, geo.value.minY] as const,
   ([x, y], [ox, oy]) => {
     const el = host.value;
-    if (!el || zooming) return;
+    if (!el || zooming || (x === ox && y === oy)) return;
     void nextTick(() => {
       el.scrollLeft += (ox - x) * props.zoom;
       el.scrollTop += (oy - y) * props.zoom;
@@ -202,18 +222,20 @@ watch(
 );
 
 const box = (id: string): FlowBox | undefined => geo.value.boxes.get(id);
-const edgeOf = (key: string) => doc.value.edges.find((e) => e.key === key);
+const edgeOf = (key: string) => index.value.edges.get(key);
 const routeOf = (key: string) => geo.value.routes.find((r) => r.key === key);
 
 /* ---------- 选中与编辑 ---------- */
 type Sel = { type: "node"; id: string } | { type: "edge"; key: string };
-const selected = ref<Sel | null>(null);
+const restoredId = restored?.focus;
+const selected = ref<Sel | null>(restoredId ? { type: "node", id: restoredId } : null);
 /** 选中的全部节点（Shift / Ctrl 加选、框选）；选中连线时为空 */
-const nodeSel = ref<string[]>([]);
+const nodeSel = ref<string[]>(restored?.selection ?? []);
 const selSet = computed(() => new Set(nodeSel.value));
-const editing = ref<Sel | null>(null);
-const editIsNew = ref(false);
-const draft = ref("");
+const { editing, editIsNew, draft, draftBody, onDraftInput, finishEdit } = useDiagramEdit({
+  doc, past, applyText, serialize: serializeFlow, recordSnapshot, fixSelection, commit,
+  typing: pending => emit("typing", pending),
+});
 const composing = ref(false);
 const sink = ref<HTMLTextAreaElement | null>(null);
 const newEdgeStyle = ref<FlowEdgeStyle>("arrow");
@@ -278,27 +300,21 @@ function startEdit(s: Sel, replace: string | null, isNew = false) {
   });
 }
 
-function finishEdit(keep: boolean) {
-  const s = editing.value;
-  if (!s) return;
-  editing.value = null;
-  const raw = draft.value;
-  draft.value = "";
-  if (!keep) return;
-  if (s.type === "node") {
-    const text = raw.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
-    const node = findFlowNode(doc.value, s.id);
-    if (!node) return;
-    if (!text) {
-      if (editIsNew.value) mutate((d) => removeFlowNode(d, s.id), false);
-      return;
-    }
-    if (text !== node.text) mutate((d) => void (findFlowNode(d, s.id)!.text = text), !editIsNew.value);
-  } else {
-    const text = raw.replace(/\s*\n\s*/g, " ").trim();
-    const edge = edgeOf(s.key);
-    if (edge && text !== edge.label) mutate((d) => void (d.edges.find((e) => e.key === s.key)!.label = text));
+function applyText(d: FlowDoc, s: Sel, raw: string): boolean {
+  if (s.type === "edge") {
+    const edge = d.edges.find(e => e.key === s.key);
+    const label = raw.replace(/\s*\n\s*/g, " ").trim();
+    if (!edge || edge.label === label) return false;
+    edge.label = label;
+    return true;
   }
+  const node = findFlowNode(d, s.id);
+  if (!node) return false;
+  const text = raw.split("\n").map(l => l.trim()).filter(Boolean).join("\n");
+  if (!text) return false;
+  if (node.text === text) return false;
+  node.text = text;
+  return true;
 }
 
 const snapGrid = (v: number) => Math.round(v / GRID) * GRID;
@@ -336,7 +352,9 @@ function besidePos(b: FlowBox, side: Side, shape: FlowShape | null): { x: number
     const p = nx ? { x: base.x, y: base.y + off } : { x: base.x + off, y: base.y };
     if (free(p)) return p;
   }
-  return base;
+  // 连续插入超过一排的容量时，退到现有内容之外，不覆盖已有图形。
+  return nx ? { x: base.x, y: geo.value.minY + geo.value.height + GAP + m.h / 2 }
+    : { x: geo.value.minX + geo.value.width + GAP + m.w / 2, y: base.y };
 }
 
 /** 快速延伸：在 side 方向新建一个同形状的节点并连上 */
@@ -352,7 +370,7 @@ function extend(fromId: string, side: Side) {
 function addNext() {
   const id = selNode.value;
   const b = id ? box(id) : undefined;
-  if (!id || !b) return addNode("rect", viewCenter());
+  if (!id || !b) return insertAtCenter("rect");
   const out = [...doc.value.edges].reverse().find((e) => e.from === id && e.to !== id);
   const inc = [...doc.value.edges].reverse().find((e) => e.to === id && e.from !== id);
   let side: Side = DIR_SIDE[doc.value.dir];
@@ -382,9 +400,18 @@ function addBrother() {
 }
 
 /** 工具栏“图形”下拉：在视图中央新建 */
+function insertAtCenter(shape: FlowShape | null) {
+  finishEdit(true);
+  const at = viewCenter();
+  const m = measureNode(shape ? NEW_TEXT : TEXT_TEXT, shape ?? "rect", undefined, !shape);
+  const hit = [...geo.value.boxes.values()].find(b =>
+    Math.abs(at.x - b.cx) < (b.w + m.w) / 2 + 10 && Math.abs(at.y - b.cy) < (b.h + m.h) / 2 + 10);
+  addNode(shape, hit ? besidePos(hit, DIR_SIDE[doc.value.dir], shape) : at);
+}
+
 function insertShape(shape: FlowShape) {
   shapeMenu.value = false;
-  addNode(shape, viewCenter());
+  insertAtCenter(shape);
 }
 
 /** 格式区的形状：把选中的节点改为该形状 */
@@ -432,6 +459,12 @@ function align(mode: AlignMode) {
 
 /** AI 整理：AI 决定方向、分层和每层里的先后，程序算出位置 */
 const aiJob = ref<AiRun | null>(null);
+
+function arrangeLocal(dir: FlowDoc["dir"]) {
+  finishEdit(true);
+  mutate(d => arrange(d, dir));
+  void nextTick(zoomFit);
+}
 
 async function aiArrange() {
   if (props.readonly || aiJob.value || !doc.value.nodes.length) return;
@@ -590,6 +623,18 @@ function copySelection(cut: boolean, e?: ClipboardEvent) {
   if (cut && !props.readonly) deleteSelected();
 }
 
+const pastedSteps = shallowRef<string[]>([]);
+watch([version, nodeSel], () => { pastedSteps.value = []; }, { flush: "sync" });
+
+function connectSteps() {
+  const ids = pastedSteps.value;
+  if (ids.length < 2) return;
+  mutate(d => {
+    for (let i = 1; i < ids.length; i++) addFlowEdge(d, ids[i - 1], ids[i], newEdgeStyle.value, newEdgeRoute.value);
+  });
+  focusSink();
+}
+
 function pasteText(text: string, at?: { x: number; y: number }) {
   if (props.readonly || !text.trim()) return;
   const clip = recall("flow", text);
@@ -600,6 +645,7 @@ function pasteText(text: string, at?: { x: number; y: number }) {
     ids = pasteFragment(d, frag, { at: at ?? lastPointer ?? viewCenter() });
   });
   selectNodes(ids);
+  if (!clip && ids.length > 1) pastedSteps.value = ids;
   void nextTick(() => scrollIntoView(ids[ids.length - 1]));
 }
 
@@ -667,6 +713,19 @@ const space = { down: false, used: false };
 const panReady = ref(false);
 
 function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape" && press) {
+    e.preventDefault();
+    if (press.moved && ["move", "resize", "bend"].includes(press.kind)) {
+      doc.value = dragBefore ?? doc.value;
+      dragBefore = undefined;
+      version.value++;
+    }
+    press = null;
+    pointer.value = null;
+    onMouseUp();
+    focusSink();
+    return;
+  }
   if (editing.value) {
     if (!composing.value && !e.isComposing && (e.key === "Process" || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey))) liftIme();
     if (composing.value || e.isComposing) return;
@@ -678,6 +737,10 @@ function onKey(e: KeyboardEvent) {
     } else if (e.key === "Escape") {
       e.preventDefault();
       finishEdit(false);
+    } else if (e.key === "Tab" && !e.shiftKey && editing.value.type === "node") {
+      e.preventDefault();
+      finishEdit(true);
+      if (selNode.value) addNext();
     }
     return;
   }
@@ -950,7 +1013,7 @@ function onMouseDown(e: MouseEvent) {
       }
       if (toggle || props.readonly || !selSet.value.has(node)) return;
       const origin = new Map(nodeSel.value.map((id) => {
-        const n = findFlowNode(doc.value, id)!;
+        const n = index.value.nodes.get(id)!;
         return [id, { x: n.x ?? 0, y: n.y ?? 0 }] as const;
       }));
       const bends = new Map(doc.value.edges.filter((x) => x.bends && origin.has(x.from) && origin.has(x.to)).map((x) => [x.key, x.bends!] as const));
@@ -968,6 +1031,7 @@ function onMouseDown(e: MouseEvent) {
       focusSink();
     }
   }
+  focusSink();
   mode.value = press.kind;
   window.addEventListener("mousemove", onMouseMove);
   window.addEventListener("mouseup", onMouseUp);
@@ -1012,15 +1076,14 @@ function moveTo(p: Extract<Press, { kind: "move" }>, now: Pt, free: boolean) {
   guides.value = lines;
   const ddx = x - o.x;
   const ddy = y - o.y;
-  const d = doc.value;
   for (const [id, pos] of p.origin) {
-    const n = findFlowNode(d, id);
+    const n = index.value.nodes.get(id);
     if (!n) continue;
     n.x = Math.round(pos.x + ddx);
     n.y = Math.round(pos.y + ddy);
   }
   for (const [key, bends] of p.bends) {
-    const e = d.edges.find((x) => x.key === key);
+    const e = edgeOf(key);
     if (e?.fromSide) e.bends = shiftBends(bends, e.fromSide, ddx, ddy);
   }
   version.value++;
@@ -1092,12 +1155,13 @@ function resizeTo(p: Extract<Press, { kind: "resize" }>, now: Pt, keepRatio: boo
   version.value++;
 }
 
+let dragBefore: FlowDoc | undefined;
 function onMouseMove(e: MouseEvent) {
   if (!press) return;
   const dx = e.clientX - press.x;
   const dy = e.clientY - press.y;
   if (!press.moved && Math.hypot(dx, dy) < 4) return;
-  if (!press.moved && (press.kind === "move" || press.kind === "resize" || press.kind === "bend")) snapshot();
+  if (!press.moved && (press.kind === "move" || press.kind === "resize" || press.kind === "bend")) dragBefore = structuredClone(doc.value);
   // 拖动快速延伸的箭头：拉连线
   if (press.kind === "arrow") {
     press = { kind: "connect", from: press.from, side: press.side, x: press.x, y: press.y, moved: true };
@@ -1130,6 +1194,8 @@ function onMouseMove(e: MouseEvent) {
 }
 
 function onMouseUp() {
+  if (dragBefore) recordSnapshot(dragBefore);
+  dragBefore = undefined;
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
   const p = press;
@@ -1316,8 +1382,8 @@ function onMenuOutside(e: MouseEvent) {
 }
 
 /* ---------- 缩放与滚动 ---------- */
-const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const MIN_ZOOM = 0.25;
+const ZOOMS = [0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIN_ZOOM = 0.001;
 const MAX_ZOOM = 3;
 /** 缩放过程中不要因为图的范围变化去改滚动位置 */
 let zooming = false;
@@ -1325,7 +1391,7 @@ let zooming = false;
 /** 缩放到 z，at（窗口坐标）处的图保持不动；不给 at 时以画面中心为准 */
 function zoomTo(z: number, at?: { clientX: number; clientY: number }) {
   const el = host.value;
-  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 100) / 100;
+  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 1000) / 1000;
   if (!el || next === props.zoom) return;
   const r = el.getBoundingClientRect();
   const ax = at ? at.clientX - r.left : el.clientWidth / 2;
@@ -1363,7 +1429,7 @@ function zoomFit() {
   const el = host.value;
   if (!el) return;
   const z = Math.min(1, (el.clientWidth - 80) / Math.max(geo.value.width, 1), (el.clientHeight - 80) / Math.max(geo.value.height, 1));
-  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 100) / 100;
+  const next = z > 0 ? z : 1;
   if (next !== props.zoom) emit("zoom", next);
   void nextTick(center);
 }
@@ -1403,8 +1469,12 @@ function center(focus = true) {
 
 onMounted(() => {
   resize = new ResizeObserver(() => {
-    viewW.value = host.value?.clientWidth ?? 800;
-    viewH.value = host.value?.clientHeight ?? 600;
+    const el = host.value;
+    if (!el?.clientWidth || !el.clientHeight || (viewW.value === el.clientWidth && viewH.value === el.clientHeight)) return;
+    const point = viewportCenter(el, viewW.value, viewH.value, padX.value * props.zoom, padY.value * props.zoom);
+    viewW.value = el.clientWidth;
+    viewH.value = el.clientHeight;
+    void nextTick(() => restoreCenter(el, point, padX.value * props.zoom, padY.value * props.zoom));
   });
   if (host.value) {
     resize.observe(host.value);
@@ -1414,12 +1484,15 @@ onMounted(() => {
   }
   document.addEventListener("mousedown", onMenuOutside, true);
   void nextTick(() => {
-    center();
+    if (restored && host.value) {
+      restoreCenter(host.value, restored.center, padX.value * props.zoom, padY.value * props.zoom);
+    } else center();
     focusSink();
   });
 });
 
 onBeforeUnmount(() => {
+  if (dragBefore) doc.value = dragBefore;
   resize?.disconnect();
   host.value?.removeEventListener("scroll", onCanvasScroll);
   window.removeEventListener("mouseup", onSinkPointerUp, true);
@@ -1430,6 +1503,11 @@ onBeforeUnmount(() => {
   window.removeEventListener("mouseup", onShapeUp);
   stopAi();
   if (editing.value) finishEdit(true);
+  const el = host.value;
+  if (props.tab && el) sessions.save(props.tab, {
+    doc: doc.value, past, future, focus: selNode.value ?? "", selection: [...nodeSel.value],
+    center: viewportCenter(el, viewW.value, viewH.value, padX.value * props.zoom, padY.value * props.zoom),
+  });
 });
 
 /** 从搜索结果打开时选中第一个包含该文字的节点，其次是连线 */
@@ -1511,7 +1589,7 @@ function replaceDoc(d: FlowDoc) {
   void nextTick(center);
 }
 
-defineExpose({ run, selectText, focus: focusSink, find, replaceDoc, svgElement: () => host.value?.querySelector("svg") ?? null });
+defineExpose({ draftBody, confirmEdit: () => finishEdit(true), run, selectText, focus: focusSink, find, replaceDoc, svgElement: () => host.value?.querySelector("svg") ?? null });
 
 /**
  * 拖连线、改接端点时的预览线：按走线样式实时画出。移到节点上时按将要接的那一边画到节点上，
@@ -1560,12 +1638,13 @@ const ports = computed(() => {
 });
 
 /** 快速延伸的箭头：鼠标所在的节点，或选中的单个节点 */
+const controlScale = computed(() => 1 / Math.max(0.25, Math.min(1, props.zoom)));
 const arrows = computed(() => {
   if (props.readonly || editing.value || mode.value || picker.value || painter.value !== "off") return [];
   const id = hoverNode.value ?? (nodeSel.value.length === 1 ? selNode.value : null);
   const b = id ? box(id) : undefined;
   if (!b) return [];
-  const d = 16;
+  const d = 16 * controlScale.value;
   return (["top", "right", "bottom", "left"] as Side[]).map((side) => {
     const [nx, ny] = NORMAL[side];
     const x = b.cx + nx * (b.w / 2 + d);
@@ -1576,6 +1655,7 @@ const arrows = computed(() => {
 });
 
 /** 调整大小的手柄：选中的单个节点的四个角 */
+const grip = computed(() => 8 * controlScale.value);
 const corners = computed(() => {
   if (props.readonly || editing.value || nodeSel.value.length !== 1 || painter.value !== "off") return [];
   const b = selNode.value ? box(selNode.value) : undefined;
@@ -1630,12 +1710,12 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
       <button class="dbtn flow-shape-btn" :class="{ 'is-active': shapeMenu }" :disabled="readonly" title="新建图形：点一下放在视图中央，或拖到画布上" @mousedown.prevent @click="shapeMenu = !shapeMenu">
         <svg class="shape-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="8" /></svg>图形 <Icon name="down" sm />
       </button>
-      <button class="dbtn" :disabled="readonly" title="新建文字（也可以双击空白处）" @mousedown.prevent @click="addNode(null, viewCenter())">
+      <button class="dbtn" :disabled="readonly" title="新建文字（也可以双击空白处）" @mousedown.prevent @click="insertAtCenter(null)">
         <b class="flow-t">T</b>文字
       </button>
       <span class="dsep" />
-      <button class="dbtn icon" :disabled="readonly" :title="tipFor('撤销', 'diagram.undo')" @mousedown.prevent @click="run('undo')"><Icon name="undo" sm /></button>
-      <button class="dbtn icon" :disabled="readonly" :title="tipFor('重做', 'diagram.redo')" @mousedown.prevent @click="run('redo')"><Icon name="redo" sm /></button>
+      <button class="dbtn icon" :disabled="readonly || !past.length" :title="tipFor('撤销', 'diagram.undo')" @mousedown.prevent @click="run('undo')"><Icon name="undo" sm /></button>
+      <button class="dbtn icon" :disabled="readonly || !future.length" :title="tipFor('重做', 'diagram.redo')" @mousedown.prevent @click="run('redo')"><Icon name="redo" sm /></button>
       <button class="dbtn icon" :disabled="readonly || !selected" :title="tipFor('删除节点或连线', 'diagram.delete')" @mousedown.prevent @click="run('delete')"><Icon name="trash" sm /></button>
       <span class="dsep" />
       <DiagramFormatBar
@@ -1673,6 +1753,8 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
         :edge-style="newEdgeStyle"
         :edge-route="newEdgeRoute"
         @canvas="setCanvas"
+        :can-arrange="!!doc.nodes.length && !aiJob"
+        @arrange="arrangeLocal"
         @edge-style="newEdgeStyle = $event"
         @route="newEdgeRoute = $event"
         @done="focusSink"
@@ -1688,6 +1770,15 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
       </div>
     </div>
     <div class="diagram-work">
+      <div v-if="pastedSteps.length > 1" class="flow-pasted">
+        <button class="dbtn" @mousedown.prevent @click="connectSteps">按顺序连接 {{ pastedSteps.length }} 个步骤</button>
+        <button class="dbtn" @mousedown.prevent @click="pastedSteps = []">保持独立</button>
+      </div>
+      <div v-if="!doc.nodes.length && !readonly" class="flow-empty">
+        <button class="dbtn flow-empty-ai" @mousedown.stop.prevent @click="insertAtCenter('rect')">＋ 添加第一个步骤</button>
+        <span>双击空白处写文字，或粘贴多行步骤</span>
+        <button class="dbtn flow-empty-ai" type="button" @mousedown.stop @click="emit('aiGenerate')"><Icon name="sparkle" sm />用 AI 生成</button>
+      </div>
       <div
         ref="host"
         class="diagram-canvas"
@@ -1762,30 +1853,27 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
             </g>
             <circle v-for="pt in ports" :key="`p${pt.side}`" class="flow-port" :class="{ 'is-on': pt.on }" :cx="pt.x" :cy="pt.y" :r="pt.on ? 5 : 3.5" />
             <g v-for="a in arrows" :key="`a${a.side}`" class="flow-arrow-btn" :data-arrow="a.side" :data-node="a.id">
-              <circle :cx="a.x" :cy="a.y" r="11" class="flow-arrow-hit" />
-              <path :d="a.path" />
+              <circle :cx="a.x" :cy="a.y" :r="11 * controlScale" class="flow-arrow-hit" />
+              <title>单击添加下一步，拖动连线</title>
+              <path :d="a.path" :transform="`translate(${a.x} ${a.y}) scale(${controlScale}) translate(${-a.x} ${-a.y})`" />
             </g>
-            <rect v-for="c in corners" :key="c.corner" class="flow-corner" :class="`is-${c.corner}`" :x="c.x - 4" :y="c.y - 4" width="8" height="8" :data-corner="c.corner" />
+            <rect v-for="c in corners" :key="c.corner" class="flow-corner" :class="`is-${c.corner}`" :x="c.x - grip / 2" :y="c.y - grip / 2" :width="grip" :height="grip" :data-corner="c.corner" />
             <rect
               v-for="s in segHandles"
               :key="`s${s.seg}`"
               class="flow-seg"
               :class="s.horiz ? 'is-h' : 'is-v'"
-              :x="s.x - (s.horiz ? 7 : 3)"
-              :y="s.y - (s.horiz ? 3 : 7)"
-              :width="s.horiz ? 14 : 6"
-              :height="s.horiz ? 6 : 14"
+              :x="s.x - (s.horiz ? 7 : 3) * controlScale"
+              :y="s.y - (s.horiz ? 3 : 7) * controlScale"
+              :width="(s.horiz ? 14 : 6) * controlScale"
+              :height="(s.horiz ? 6 : 14) * controlScale"
               rx="3"
               :data-seg="s.seg"
             />
-            <circle v-for="h in edgeEnds" :key="h.end" class="flow-handle" :cx="h.x" :cy="h.y" r="5" :data-end="h.end" />
+            <circle v-for="h in edgeEnds" :key="h.end" class="flow-handle" :cx="h.x" :cy="h.y" :r="5 * controlScale" :data-end="h.end" />
             <rect v-if="marquee" class="diagram-marquee" :x="marquee.x" :y="marquee.y" :width="marquee.w" :height="marquee.h" />
           </g>
         </svg>
-        <div v-if="!doc.nodes.length && !readonly" class="flow-empty">
-          点工具栏上的“图形”新建第一个节点，或双击空白处写一段文字
-          <button v-if="!readonly" class="dbtn flow-empty-ai" type="button" @mousedown.stop @click="emit('aiGenerate')"><Icon name="sparkle" sm />用 AI 生成</button>
-        </div>
         <div v-if="pointer && mode === 'connect' && !hover" class="flow-tip" :style="{ left: `${(originX + pointer.x) * zoom + 14}px`, top: `${(originY + pointer.y) * zoom + 14}px` }">
           松开到节点上：连线<br />松开到空白处：选择新节点的图形
         </div>
@@ -1804,6 +1892,7 @@ const guideSpan = computed(() => ({ x1: geo.value.minX - 2000, x2: geo.value.min
           <textarea
             ref="sink"
             v-model="draft"
+            @input="onDraftInput"
             class="diagram-input"
             :class="{ 'is-editing': editing }"
             :style="sinkStyle"

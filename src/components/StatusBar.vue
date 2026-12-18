@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {timer,timeText} from "../desktop/clock"
+import {openTool} from "../desktop/tools"
 import { computed } from "vue";
 import Icon from "./Icon.vue";
 import { useEditorStore } from "../stores/editor";
@@ -36,6 +38,7 @@ const saveText = computed(() => {
 
 <template>
   <footer class="statusbar" :style="reading.showingBook ? readChrome : undefined">
+    <button class="tool-clock" title="番茄钟" @click="openTool('timer')">{{timer.duration?timeText:"专注"}}</button>
     <template v-if="reading.showingBook">
       <template v-if="reading.readStatus">
         <span class="sb chapter" :title="reading.readStatus.chapter">{{ reading.readStatus.chapter || "正文" }}</span>

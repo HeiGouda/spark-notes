@@ -1,12 +1,18 @@
+<script lang="ts">
+import { diagramSessions, restoreCenter, useDiagramEdit, viewportCenter } from "../diagram/session";
+const sessions = diagramSessions<MindDoc>();
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import type { Tab } from "../stores/tabs";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
 import Icon from "./Icon.vue";
 import DiagramFormatBar from "./DiagramFormatBar.vue";
 import DiagramCanvasMenu from "./DiagramCanvasMenu.vue";
 import DiagramZoom from "./DiagramZoom.vue";
 import MenuList, { type MenuEntry } from "./MenuList.vue";
 import {
-  addChild, addParent, addSibling, addSiblingBefore, addSummary, cleanMindText, clearMindImage, cloneTree, countMind, eachMind, findMind, hasKids, pasteMindImage,
+  addChild, addParent, addSibling, addSiblingBefore, addSummary, cleanMindText, clearMindImage, cloneTree, eachMind, findMind, hasKids, pasteMindImage,
   moveMany, ownerOf, parentOf, removeMind, serializeMind, summarySpan, textToTrees, treesToText, type MindDoc, type MindNode,
 } from "../diagram/mindmap";
 import { recall, remember } from "../diagram/clipboard";
@@ -32,6 +38,7 @@ import {
 import type { DiagramAction } from "../stores/diagram";
 
 const props = defineProps<{
+  tab?: Tab;
   doc: MindDoc;
   /** 生成中、历史版本预览等只读场景 */
   readonly?: boolean;
@@ -43,6 +50,7 @@ const props = defineProps<{
   path?: string;
 }>();
 const emit = defineEmits<{
+  typing: [pending: boolean];
   change: [text: string];
   zoom: [value: number];
   collapse: [paths: string[]];
@@ -69,10 +77,17 @@ let alive = true;
 let openedHere = false;
 
 /* ---------- 文档与撤销 ---------- */
-const doc = shallowRef<MindDoc>(structuredClone(props.doc));
+const restored = sessions.take(props.tab);
+const doc = shallowRef<MindDoc>(restored?.doc ?? structuredClone(props.doc));
 const version = ref(0);
-const past: MindDoc[] = [];
-const future: MindDoc[] = [];
+const past = shallowReactive<MindDoc[]>(restored?.past ?? []);
+const future = shallowReactive<MindDoc[]>(restored?.future ?? []);
+
+function recordSnapshot(before: MindDoc) {
+  past.push(before);
+  if (past.length > HISTORY) past.shift();
+  future.length = 0;
+}
 
 function commit() {
   version.value++;
@@ -82,11 +97,8 @@ function commit() {
 /** 修改前存一份快照；record 为 false 时并入上一步（例如新节点紧接着的改字） */
 function mutate(fn: (d: MindDoc) => void, record = true) {
   if (props.readonly) return;
-  if (record) {
-    past.push(structuredClone(doc.value));
-    if (past.length > HISTORY) past.shift();
-    future.length = 0;
-  }
+  if (editing.value) finishEdit(true);
+  if (record) recordSnapshot(structuredClone(doc.value));
   fn(doc.value);
   commit();
 }
@@ -113,6 +125,8 @@ function redo() {
 watch(
   () => props.doc,
   (d) => {
+    editing.value = null;
+    draft.value = "";
     doc.value = structuredClone(d);
     past.length = 0;
     future.length = 0;
@@ -123,14 +137,18 @@ watch(
 );
 
 /* ---------- 折叠：按文字路径持久化 ---------- */
-function walkPaths(fn: (n: MindNode, path: string) => void) {
-  const walk = (n: MindNode, prefix: string) => {
-    const p = prefix ? `${prefix}/${n.text}` : n.text;
-    fn(n, p);
-    n.children.forEach((c) => walk(c, p));
-    n.summaries?.forEach((s) => walk(s.node, p));
+// 同名兄弟用出现序号区分，兼容原有文字路径。
+function walkPaths(fn: (n: MindNode, path: string, legacy: string) => void) {
+  const walk = (n: MindNode, path: string, legacy: string) => {
+    fn(n, path, legacy);
+    const seen = new Map<string, number>();
+    for (const child of [...n.children, ...(n.summaries ?? []).map(s => s.node)]) {
+      const index = seen.get(child.text) ?? 0;
+      seen.set(child.text, index + 1);
+      walk(child, path + "/" + JSON.stringify([child.text, index]), legacy + "/" + child.text);
+    }
   };
-  walk(doc.value.root, "");
+  walk(doc.value.root, "v2:", doc.value.root.text);
 }
 
 function pathsOf(ids: Set<string>): string[] {
@@ -140,16 +158,17 @@ function pathsOf(ids: Set<string>): string[] {
 }
 
 function idsFromPaths(paths: string[]): Set<string> {
+  if (!paths.length) return new Set();
   const want = new Set(paths);
   const out = new Set<string>();
-  walkPaths((n, p) => want.has(p) && hasKids(n) && out.add(n.id));
+  walkPaths((n, p, legacy) => (want.has(p) || want.has(legacy)) && hasKids(n) && out.add(n.id));
   return out;
 }
 
 const collapsed = ref(idsFromPaths(props.collapsedPaths));
 
 function toggleFold(id = selected.value) {
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   if (!node || !hasKids(node)) return;
   const next = new Set(collapsed.value);
   if (next.has(id)) next.delete(id);
@@ -186,12 +205,21 @@ function revealNode(id: string) {
 }
 
 /* ---------- 排版与配色 ---------- */
-const styles = computed(() => {
+// 布局、图片、选区和拖放共用一次树遍历，包括折叠分支和概要。
+const index = computed(() => {
   void version.value;
-  const m = new Map<string, NodeStyle>();
-  eachMind(doc.value.root, (n) => n.style && m.set(n.id, n.style));
-  return m;
+  const nodes = new Map<string, MindNode>();
+  const parents = new Map<string, string>();
+  const styles = new Map<string, NodeStyle>();
+  eachMind(doc.value.root, n => {
+    nodes.set(n.id, n);
+    if (n.style) styles.set(n.id, n.style);
+    for (const child of n.children) parents.set(child.id, n.id);
+    for (const summary of n.summaries ?? []) parents.set(summary.node.id, n.id);
+  });
+  return { nodes, parents, styles };
 });
+const styles = computed(() => index.value.styles);
 
 const layout = computed(() => {
   void version.value;
@@ -263,18 +291,19 @@ function foldMark(id: string) {
 }
 
 /* ---------- 选中：单选、Ctrl 逐个加选、Shift 选一段同级 ---------- */
-const selected = ref(doc.value.root.id);
-const selection = ref<string[]>([doc.value.root.id]);
+const selected = ref(restored?.focus ?? doc.value.root.id);
+const selection = ref<string[]>(restored?.selection ?? [doc.value.root.id]);
 const selSet = computed(() => new Set(selection.value));
 /** Shift 选区的起点 */
-let anchor = doc.value.root.id;
-const editing = ref<string | null>(null);
-const editIsNew = ref(false);
-const draft = ref("");
+let anchor = selected.value;
+const { editing, editIsNew, draft, draftBody, onDraftInput, finishEdit } = useDiagramEdit({
+  doc, past, applyText, serialize: serializeMind, recordSnapshot, fixSelection, commit,
+  typing: pending => emit("typing", pending),
+});
 const composing = ref(false);
 const sink = ref<HTMLTextAreaElement | null>(null);
 
-watch([version, selection], () => emit("stats", countMind(doc.value.root), 0, selection.value.length), { immediate: true });
+watch([version, selection], () => emit("stats", index.value.nodes.size, 0, selection.value.length), { immediate: true });
 
 /** 同级的普通节点（概要节点没有可成段选择的同级） */
 function siblingsOf(id: string): MindNode[] | null {
@@ -320,7 +349,7 @@ function select(id: string, mode: "only" | "toggle" | "range" = "only", focus = 
 /** 撤销、外部修改、切换结构后，去掉已不存在的节点；选中的节点看不见时选它最近的可见祖先 */
 function fixSelection() {
   const d = doc.value;
-  const alive = selection.value.filter((id) => findMind(d, id));
+  const alive = selection.value.filter((id) => index.value.nodes.has(id));
   if (!alive.length && !selected.value) return;
   let focus = alive.includes(selected.value) ? selected.value : alive[alive.length - 1] ?? d.root.id;
   selection.value = alive.length ? alive : [focus];
@@ -360,7 +389,7 @@ function liftIme() {
 
 function startEdit(id: string, replace: string | null, isNew = false) {
   if (props.readonly || !id) return;
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   if (!node) return;
   selected.value = id;
   selection.value = [id];
@@ -381,25 +410,14 @@ function commitCaption(node: MindNode, text: string): string {
   return cleaned || (node.image ? "" : "未命名");
 }
 
-function finishEdit(keep: boolean) {
-  const id = editing.value;
-  if (!id) return;
-  editing.value = null;
-  const raw = draft.value.trim();
-  draft.value = "";
-  const node = findMind(doc.value, id);
-  if (!node || !keep) return;
-  if (!raw) {
-    // 有图片时清空说明只留下图片，不把文字收成“未命名”，也不删掉节点
-    if (node.image) {
-      if (node.text) mutate((d) => void (findMind(d, id)!.text = ""), !editIsNew.value);
-      return;
-    }
-    if (editIsNew.value) mutate((d) => void removeMind(d, id), false);
-    return;
-  }
-  const text = cleanMindText(raw);
-  if (text !== node.text) mutate((d) => void (findMind(d, id)!.text = text), !editIsNew.value);
+function applyText(d: MindDoc, id: string, raw: string): boolean {
+  const node = findMind(d, id);
+  if (!node) return false;
+  if (!raw.trim() && !node.image) return false;
+  const text = raw.trim() ? cleanMindText(raw.trim()) : "";
+  if (node.text === text) return false;
+  node.text = text;
+  return true;
 }
 
 function addNode(kind: "child" | "sibling" | "before" | "parent") {
@@ -433,17 +451,16 @@ function snapshotThen(fn: (d: MindDoc) => void) {
   const before = structuredClone(doc.value);
   fn(doc.value);
   if (JSON.stringify(before) === JSON.stringify(doc.value)) return;
-  past.push(before);
-  if (past.length > HISTORY) past.shift();
-  future.length = 0;
+  recordSnapshot(before);
   commit();
 }
 
 /* ---------- 复制、剪切、粘贴、克隆 ---------- */
 function copySelection(cut: boolean, e?: ClipboardEvent) {
-  const ids = topSelection().length ? topSelection() : selected.value === doc.value.root.id ? [doc.value.root.id] : [];
+  const top = topSelection();
+  const ids = top.length ? top : selected.value === doc.value.root.id ? [doc.value.root.id] : [];
   if (!ids.length) return;
-  const trees = ids.map((id) => findMind(doc.value, id)!).map((n) => cloneTree(n));
+  const trees = ids.map((id) => index.value.nodes.get(id)!).map((n) => cloneTree(n));
   const text = treesToText(trees);
   remember({ kind: "mind", text, trees, from: props.path });
   if (e?.clipboardData) {
@@ -520,7 +537,7 @@ function onPhotoFollowCancel() {
 /** 点在图片上才放大；点文字和两侧空白只选中。找不到的图片不放大。双击会再把它关掉并编辑说明 */
 function openPhoto(id: string, x: number, y: number) {
   if (!alive || editing.value) return;
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   if (!node?.image || broken.value.has(id)) return;
   const src = photoUrl(node.image);
   if (!src) return;
@@ -659,7 +676,7 @@ async function pasteImageFiles(files: File[]) {
 /** 解码得到的像素写进同一次粘贴，不再压入新的撤销步骤 */
 function applyFreshSize(id: string, link: string, iw: number, ih: number) {
   if (!alive || !freshPaste.has(id)) return;
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   if (!node || node.image !== link) return;
   const w = Math.max(1, Math.round(iw));
   const h = Math.max(1, Math.round(ih));
@@ -742,11 +759,11 @@ function selectAll() {
 
 /** 选中的节点里去掉根节点，以及祖先也被选中的节点 */
 function topSelection(): string[] {
-  const d = doc.value;
   const set = selSet.value;
+  if (set.has(doc.value.root.id)) return [];
+  const { parents } = index.value;
   return selection.value.filter((id) => {
-    if (id === d.root.id) return false;
-    for (let p = parentOf(d, id); p; p = parentOf(d, p.id)) if (set.has(p.id)) return false;
+    for (let p = parents.get(id); p; p = parents.get(p)) if (set.has(p)) return false;
     return true;
   });
 }
@@ -808,7 +825,7 @@ function applyStyle(patch: Partial<NodeStyle>) {
 }
 
 function resetStyle() {
-  const ids = selection.value.filter((id) => findMind(doc.value, id)?.style);
+  const ids = selection.value.filter((id) => index.value.nodes.get(id)?.style);
   if (!ids.length) return;
   mutate((d) => {
     for (const id of ids) delete findMind(d, id)!.style;
@@ -830,7 +847,7 @@ let painterStyle: NodeStyle | undefined;
 
 function setPainter(mode: "off" | "once" | "sticky") {
   if (mode !== "off") {
-    const src = findMind(doc.value, selected.value);
+    const src = index.value.nodes.get(selected.value);
     if (!src) return;
     painterStyle = src.style ? { ...src.style } : undefined;
   }
@@ -855,7 +872,7 @@ function paint(ids: string[]) {
 
 const focusStyle = computed(() => {
   void version.value;
-  return findMind(doc.value, selected.value)?.style;
+  return index.value.nodes.get(selected.value)?.style;
 });
 
 /* ---------- 键盘导航 ---------- */
@@ -886,7 +903,7 @@ function nearest(key: string, filter: (b: MindBox) => boolean): MindBox | null {
 function navigate(key: string, extend: boolean) {
   const id = selected.value;
   if (!id) return select(doc.value.root.id);
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   const me = boxAt(id);
   if (!node || !me) return;
   const pick = (b: MindBox | null | undefined) => b && select(b.id, extend ? "range" : "only");
@@ -943,6 +960,18 @@ function run(action: DiagramAction) {
 
 function onKey(e: KeyboardEvent) {
   if (imageLightboxOpen()) return;
+  if (e.key === "Escape" && press) {
+    e.preventDefault();
+    if (press.kind === "resize" && press.moved) {
+      doc.value = dragBefore ?? doc.value;
+      dragBefore = undefined;
+      version.value++;
+    }
+    press = null;
+    drop.value = null;
+    onMouseUp();
+    return;
+  }
   if (editing.value) {
     if (!composing.value && !e.isComposing && (e.key === "Process" || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey))) liftIme();
     if (composing.value || e.isComposing) return;
@@ -1065,7 +1094,7 @@ const sinkStyle = computed(() => {
   const el = host.value;
   if (!b || !el) return { position: "fixed" as const, left: "0px", top: "0px" };
   const z = props.zoom;
-  const manual = id ? findMind(doc.value, id)?.w : undefined;
+  const manual = id ? index.value.nodes.get(id)?.w : undefined;
   // 有图片时编辑框只盖住图片下面的说明，图片本身留在上面
   const w = b.photo ? b.w : manual ? b.w : Math.max(b.w, 140);
   const textTop = b.photo ? b.y + b.captionTop : b.y;
@@ -1162,20 +1191,16 @@ function toCanvas(e: MouseEvent) {
   };
 }
 
-function inSubtree(rootId: string, id: string): boolean {
-  const n = findMind(doc.value, rootId);
-  let hit = false;
-  if (n) eachMind(n, (m) => void (m.id === id && (hit = true)));
-  return hit;
-}
-
 /** 正在拖动的节点（多选时一起拖） */
 const moving = ref<string[]>([]);
 
 function dropAt(p: { x: number; y: number }): Drop | null {
   for (const b of layout.value.boxes.values()) {
     if (p.x < b.x - 4 || p.x > b.x + b.w + 4 || p.y < b.y - 4 || p.y > b.y + b.h + 4) continue;
-    if (moving.value.some((id) => inSubtree(id, b.id))) return null;
+    const { parents } = index.value;
+    for (let id: string | undefined = b.id; id; id = parents.get(id)) {
+      if (moving.value.includes(id)) return null;
+    }
     if (!b.parent || b.summary) return { id: b.id, where: "child" };
     const r = b.sib === "h" ? (p.x - b.x) / b.w : (p.y - b.y) / b.h;
     if (r < 0.25) return { id: b.id, where: "before" };
@@ -1285,17 +1310,14 @@ function onMouseDown(e: MouseEvent) {
   window.addEventListener("mouseup", onMouseUp);
 }
 
+let dragBefore: MindDoc | undefined;
 function onMouseMove(e: MouseEvent) {
   if (!press) return;
   if (press.kind === "resize") {
     const dx = (e.clientX - press.x) / props.zoom;
     const dy = (e.clientY - press.y) / props.zoom;
     if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < PHOTO_DRAG_PX) return;
-    if (!press.moved) {
-      past.push(structuredClone(doc.value));
-      if (past.length > HISTORY) past.shift();
-      future.length = 0;
-    }
+    if (!press.moved) dragBefore = structuredClone(doc.value);
     press.moved = true;
     const node = press.id ? findMind(doc.value, press.id) : null;
     const axis = press.dir ? RESIZE_AXIS[press.dir] : undefined;
@@ -1337,7 +1359,7 @@ function onMouseMove(e: MouseEvent) {
   drop.value = dropAt(p);
 }
 
-function onMouseUp(e: MouseEvent) {
+function onMouseUp(e?: MouseEvent) {
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
   document.body.style.cursor = "";
@@ -1356,7 +1378,7 @@ function onMouseUp(e: MouseEvent) {
   marquee.value = null;
   panning.value = false;
   press = null;
-  if (p?.kind === "node" && p.id) {
+  if (p?.kind === "node" && p.id && e) {
     const movedPx = p.moved ? PHOTO_DRAG_PX : Math.hypot(e.clientX - p.x, e.clientY - p.y);
     const action = mindPhotoRelease({
       onPhoto: !!p.photo,
@@ -1374,6 +1396,8 @@ function onMouseUp(e: MouseEvent) {
   }
   if (p?.kind === "resize") {
     if (p.moved && p.id) {
+      if (dragBefore) recordSnapshot(dragBefore);
+      dragBefore = undefined;
       const node = findMind(doc.value, p.id);
       const b = boxAt(p.id);
         if (node && b && p.dir && RESIZE_AXIS[p.dir].y) {
@@ -1420,7 +1444,7 @@ function onContextMenu(e: MouseEvent) {
     return;
   }
   if (!selSet.value.has(id)) select(id);
-  const node = findMind(doc.value, id);
+  const node = index.value.nodes.get(id);
   ctxMenu.show(e, [
     { kind: "item", label: "添加子主题", command: "diagram.addChild", disabled: ro },
     { kind: "item", label: "添加同级主题", command: "diagram.addSibling", disabled: ro },
@@ -1449,7 +1473,7 @@ function toggleFoldMenu(e: MouseEvent) {
   foldMenuAt.value = { x: r.left, y: r.bottom + 4 };
 }
 function foldItems(): MenuEntry[] {
-  const node = findMind(doc.value, selected.value);
+  const node = index.value.nodes.get(selected.value);
   return [
     { kind: "item", label: "折叠 / 展开所选", command: "diagram.toggleFold", disabled: !node || !hasKids(node) },
     { kind: "sep" },
@@ -1473,14 +1497,14 @@ function onDblClick(e: MouseEvent) {
 }
 
 /* ---------- 缩放与滚动 ---------- */
-const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const MIN_ZOOM = 0.25;
+const ZOOMS = [0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIN_ZOOM = 0.001;
 const MAX_ZOOM = 3;
 
 /** 缩放到 z，at（窗口坐标）处的图保持不动；不给 at 时以画面中心为准 */
 function zoomTo(z: number, at?: { clientX: number; clientY: number }) {
   const el = host.value;
-  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 100) / 100;
+  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 1000) / 1000;
   if (!el || next === props.zoom) return;
   const r = el.getBoundingClientRect();
   const ax = at ? at.clientX - r.left : el.clientWidth / 2;
@@ -1516,7 +1540,7 @@ function zoomFit() {
   const el = host.value;
   if (!el) return;
   const z = Math.min(1, (el.clientWidth - 80) / Math.max(layout.value.width, 1), (el.clientHeight - 80) / Math.max(layout.value.height, 1));
-  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 100) / 100;
+  const next = z > 0 ? z : 1;
   if (next !== props.zoom) emit("zoom", next);
   void nextTick(center);
 }
@@ -1549,8 +1573,12 @@ function center() {
 onMounted(() => {
   document.addEventListener("mousedown", onFoldOutside, true);
   resize = new ResizeObserver(() => {
-    viewW.value = host.value?.clientWidth ?? 800;
-    viewH.value = host.value?.clientHeight ?? 600;
+    const el = host.value;
+    if (!el?.clientWidth || !el.clientHeight || (viewW.value === el.clientWidth && viewH.value === el.clientHeight)) return;
+    const point = viewportCenter(el, viewW.value, viewH.value, padX.value * props.zoom, padY.value * props.zoom);
+    viewW.value = el.clientWidth;
+    viewH.value = el.clientHeight;
+    void nextTick(() => restoreCenter(el, point, padX.value * props.zoom, padY.value * props.zoom));
   });
   if (host.value) {
     resize.observe(host.value);
@@ -1559,7 +1587,9 @@ onMounted(() => {
     viewH.value = host.value.clientHeight;
   }
   void nextTick(() => {
-    center();
+    if (restored && host.value) {
+      restoreCenter(host.value, restored.center, padX.value * props.zoom, padY.value * props.zoom);
+    } else center();
     focusSink();
   });
 });
@@ -1568,7 +1598,7 @@ onMounted(() => {
 function eventPhoto(id: string, e: Event): { node: MindNode; img: HTMLImageElement } | null {
   const img = e.target as HTMLImageElement | null;
   const link = img?.dataset.link || "";
-  const node = link ? findMind(doc.value, id) : undefined;
+  const node = link ? index.value.nodes.get(id) : undefined;
   if (!img || !node?.image || node.image !== link) return null;
   return { node, img };
 }
@@ -1622,6 +1652,7 @@ onBeforeUnmount(() => {
   for (const url of previews.values()) URL.revokeObjectURL(url);
   previews.clear();
   if (openedHere) closeImageLightbox();
+  if (dragBefore) doc.value = dragBefore;
   resize?.disconnect();
   host.value?.removeEventListener("scroll", onCanvasScroll);
   window.removeEventListener("mouseup", onSinkPointerUp, true);
@@ -1629,8 +1660,12 @@ onBeforeUnmount(() => {
   window.removeEventListener("mousemove", onMouseMove);
   window.removeEventListener("mouseup", onMouseUp);
   document.body.style.cursor = "";
-  if (press?.kind === "resize" && press.moved) commit();
   if (editing.value) finishEdit(true);
+  const el = host.value;
+  if (props.tab && el) sessions.save(props.tab, {
+    doc: doc.value, past, future, focus: selected.value, selection: [...selection.value],
+    center: viewportCenter(el, viewW.value, viewH.value, padX.value * props.zoom, padY.value * props.zoom),
+  });
 });
 
 /** 从搜索结果打开时选中第一个包含该文字的节点 */
@@ -1699,7 +1734,7 @@ function replaceDoc(d: MindDoc) {
   void nextTick(center);
 }
 
-defineExpose({ run, selectText, focus: focusSink, find, replaceDoc, svgElement: () => host.value?.querySelector("svg") ?? null });
+defineExpose({ draftBody, confirmEdit: () => finishEdit(true), run, selectText, focus: focusSink, find, replaceDoc, svgElement: () => host.value?.querySelector("svg") ?? null });
 
 const canDelete = computed(() => !props.readonly && topSelection().length > 0);
 const bracketColor = (id: string) => {
@@ -1727,8 +1762,8 @@ const bracketColor = (id: string) => {
         <Icon name="brace" sm />概要
       </button>
       <span class="dsep" />
-      <button class="dbtn icon" :disabled="readonly" :title="tipFor('撤销', 'diagram.undo')" @mousedown.prevent @click="run('undo')"><Icon name="undo" sm /></button>
-      <button class="dbtn icon" :disabled="readonly" :title="tipFor('重做', 'diagram.redo')" @mousedown.prevent @click="run('redo')"><Icon name="redo" sm /></button>
+      <button class="dbtn icon" :disabled="readonly || !past.length" :title="tipFor('撤销', 'diagram.undo')" @mousedown.prevent @click="run('undo')"><Icon name="undo" sm /></button>
+      <button class="dbtn icon" :disabled="readonly || !future.length" :title="tipFor('重做', 'diagram.redo')" @mousedown.prevent @click="run('redo')"><Icon name="redo" sm /></button>
       <button class="dbtn icon" :disabled="!canDelete" :title="tipFor('删除节点', 'diagram.delete')" @mousedown.prevent @click="run('delete')"><Icon name="trash" sm /></button>
       <span class="dsep" />
       <DiagramFormatBar
@@ -1753,6 +1788,10 @@ const bracketColor = (id: string) => {
       <slot name="bar-end" />
     </div>
     <div class="diagram-work">
+      <div v-if="!readonly && !bare && !hasKids(doc.root) && !editing" class="mind-start">
+        <button class="dbtn" @mousedown.prevent @click="select(doc.root.id); addNode('child')">＋ {{ tipFor("添加子主题", "diagram.addChild") }}</button>
+        <span>双击修改文字，或粘贴缩进大纲</span>
+      </div>
       <div
         ref="host"
         class="diagram-canvas"
@@ -1814,7 +1853,7 @@ const bracketColor = (id: string) => {
                 rx="3"
               />
               <foreignObject
-                v-if="boxAt(id)!.photo && photoUrl(findMind(doc, id)?.image || '') && !broken.has(id)"
+                v-if="boxAt(id)!.photo && photoUrl(index.nodes.get(id)?.image || '') && !broken.has(id)"
                 class="mind-photo"
                 data-photo=""
                 :x="boxAt(id)!.x + boxAt(id)!.photo!.x"
@@ -1824,9 +1863,9 @@ const bracketColor = (id: string) => {
               >
                 <div xmlns="http://www.w3.org/1999/xhtml" class="mind-photo-html">
                   <img
-                    :key="findMind(doc, id)?.image"
-                    :src="photoUrl(findMind(doc, id)?.image || '')"
-                    :data-link="findMind(doc, id)?.image || ''"
+                    :key="index.nodes.get(id)?.image"
+                    :src="photoUrl(index.nodes.get(id)?.image || '')"
+                    :data-link="index.nodes.get(id)?.image || ''"
                     alt=""
                     draggable="false"
                     decoding="async"
@@ -1885,7 +1924,7 @@ const bracketColor = (id: string) => {
                 @click.stop="toggleFold(id)"
               >
                 <title>{{ m.hidden ? "展开" : "收起" }}</title>
-                <circle class="mind-badge-hit" :cx="m.x" :cy="m.y" :r="m.hit" />
+                <circle class="mind-badge-hit" :cx="m.x" :cy="m.y" :r="Math.max(m.hit, Math.min(20, 10 / zoom))" />
                 <circle :cx="m.x" :cy="m.y" :r="m.r" />
                 <text v-if="m.hidden" :x="m.x" :y="m.y + 2.8" text-anchor="middle">{{ m.label }}</text>
                 <line v-else class="mind-fold-mark" :x1="m.x - m.arm" :x2="m.x + m.arm" :y1="m.y" :y2="m.y" />
@@ -1902,6 +1941,7 @@ const bracketColor = (id: string) => {
           <textarea
             ref="sink"
             v-model="draft"
+            @input="onDraftInput"
             class="diagram-input"
             :class="{ 'is-editing': editing }"
             :style="sinkStyle"

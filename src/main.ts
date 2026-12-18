@@ -11,6 +11,8 @@ import "./styles/editor.css";
 import "./styles/diagram.css";
 import "./styles/sheetbar.css";
 import "./styles/pine.css";
+import "./desktop/tools.css";
+import { observeClock } from "./desktop/clock";
 import App from "./App.vue";
 import { applyTheme, loadSettings, useSettingsStore } from "./stores/settings";
 import { useVaultStore } from "./stores/vault";
@@ -18,12 +20,28 @@ import { useNoticeStore } from "./stores/notice";
 import { registerAppCommands } from "./appCommands";
 import { installBossKey } from "./lib/bossKey";
 import { detachedLaunch } from "./lib/detach";
-import { installGit, installSessionPersistence, installVaultEvents } from "./session";
+import {
+  installGit,
+  installSessionPersistence,
+  installVaultEvents,
+} from "./session";
 import { useTabsStore } from "./stores/tabs";
 import { useGitStore } from "./stores/git";
 import { useWebdavStore } from "./stores/webdav";
 
 async function bootstrap() {
+  observeClock();
+  const tool = new URLSearchParams(location.search).get("tool");
+  if (tool === "board" || tool === "sticky") {
+    const component =
+      tool === "board"
+        ? await import("./desktop/Board.vue")
+        : await import("./desktop/Sticky.vue");
+    createApp(component.default).mount("#app");
+    const win = getCurrentWindow();
+    await listen("app-quit-requested", () => win.close());
+    return;
+  }
   const pinia = createPinia();
   const app = createApp(App).use(pinia);
   const settings = useSettingsStore();
@@ -50,14 +68,20 @@ async function bootstrap() {
   }
   await installVaultEvents();
   app.mount("#app");
-  if (loadError) useNoticeStore().report("读取设置失败，已使用默认设置", loadError);
+  if (loadError)
+    useNoticeStore().report("读取设置失败，已使用默认设置", loadError);
   await nextTick();
   await getCurrentWindow().show();
   if (detach) {
-    watch(() => useTabsStore().savedTick, () => {
-      void emit("spark-note-saved");
+    watch(
+      () => useTabsStore().savedTick,
+      () => {
+        void emit("spark-note-saved");
+      },
+    );
+    const opened = await useVaultStore().openVault(detach.vault, {
+      restore: false,
     });
-    const opened = await useVaultStore().openVault(detach.vault, { restore: false });
     if (opened) await useTabsStore().open(detach.doc);
   } else if (settings.openLastVault && settings.lastVault) {
     await useVaultStore().openVault(settings.lastVault);

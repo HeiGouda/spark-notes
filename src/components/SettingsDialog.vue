@@ -177,6 +177,7 @@ async function saveSync() {
       hasPassword.value = true;
     }
     await api.writeConfig(root, "sync.json", serializeSyncConfig(cfg));
+    if (vault.root !== root) return;
     webdav.applyConfig(cfg);
     webdav.hasPassword = hasPassword.value;
     done.value = "已保存同步设置";

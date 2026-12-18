@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { useChatWindow } from "../lib/chatWindow";
 import Icon from "./Icon.vue";
 import { api, baseName } from "../lib/api";
 import { FILE_FILTER_EXTS, formatSize, noteTitleFrom, userText, type ChatMsg } from "../lib/chat";
@@ -30,6 +31,7 @@ const inputEl = ref<HTMLTextAreaElement | null>(null);
 const modelOpen = ref(false);
 
 const messages = computed(() => chat.current?.messages ?? []);
+const { first, shown, earlier } = useChatWindow(threadEl, messages, () => chat.current?.id);
 const lastIndex = computed(() => messages.value.length - 1);
 
 /** 更早的消息未发送时，分隔线画在第一条会发送的消息前面 */
@@ -123,7 +125,8 @@ const mention = ref<{ query: string; index: number } | null>(null);
 const mentionItems = computed(() => {
   if (!mention.value) return [];
   const q = mention.value.query;
-  return vault.notePaths
+  const paths = q.trim() ? vault.notePaths : vault.notePaths.slice(0, 8);
+  return paths
     .map((path) => {
       const name = baseName(path).replace(/\.md$/i, "");
       return { path, name, dir: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", hit: fuzzyMatch(q, name) };
@@ -170,6 +173,7 @@ function insertAt() {
 }
 
 function onKeyDown(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (mention.value && mentionItems.value.length) {
     const n = mentionItems.value.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -188,7 +192,7 @@ function onKeyDown(e: KeyboardEvent) {
     mention.value = null;
     return;
   }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     if (!chat.running) void chat.send();
   }
@@ -277,7 +281,8 @@ onBeforeUnmount(() => {
 
     <div v-if="messages.length" ref="threadEl" class="chat-scroll" @scroll="onScroll" @click="onThreadClick">
       <div class="chat-inner">
-        <template v-for="(m, i) in messages" :key="m.id">
+        <button v-if="first" type="button" class="thread-earlier" @click="earlier">查看更早的消息（还剩 {{ first }} 条）</button>
+        <template v-for="{ m, i } in shown" :key="m.id">
           <div v-if="i === dividerAt" class="ctx-divider">更早的 {{ chat.plan.omitted }} 条消息未发送给 AI（超出上下文上限）</div>
           <div v-if="m.role === 'user'" class="msg-user">
             <div v-if="m.attachments?.length" class="msg-atts">

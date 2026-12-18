@@ -16,6 +16,7 @@ import type { Tab } from "../stores/tabs";
 import { useTabsStore } from "../stores/tabs";
 import { useVaultStore } from "../stores/vault";
 import { useSettingsStore } from "../stores/settings";
+import { useEditorStore } from "../stores/editor";
 import { useDiagramStore, type DiagramAction, type DiagramFind, type DiagramHandle } from "../stores/diagram";
 import { useUiStore } from "../stores/ui";
 import { dispatchShortcut, tipFor } from "../lib/commands";
@@ -116,12 +117,37 @@ watch(
   () => props.tab.body,
   (body) => {
     if (body === lastEmitted) return;
+    beforeDraft = undefined;
+    tabs.diagramInput(props.tab, false);
     lastEmitted = body;
     result.value = parse(body);
   },
 );
 
+const editors = useEditorStore();
+let beforeDraft: string | undefined;
+function onTyping(pending: boolean) {
+  if (pending) beforeDraft ??= props.tab.body;
+  else {
+    if (beforeDraft !== undefined) writeBody(beforeDraft);
+    beforeDraft = undefined;
+  }
+  tabs.diagramInput(props.tab, pending);
+}
+
+function collectDraft() {
+  if (beforeDraft === undefined) return;
+  writeBody(editor.value?.draftBody() ?? beforeDraft);
+  tabs.diagramInput(props.tab, false);
+}
+
 function onChange(text: string) {
+  beforeDraft = undefined;
+  tabs.diagramInput(props.tab, false);
+  writeBody(text);
+}
+
+function writeBody(text: string) {
   lastEmitted = text;
   diagram.version++;
   tabs.update(props.tab.path, text);
@@ -159,6 +185,8 @@ const editor = ref<{
   focus: () => void;
   selectText: (t: string) => boolean;
   find: DiagramFind;
+  draftBody: () => string | undefined;
+  confirmEdit: () => void;
   svgElement: () => SVGSVGElement | null;
   replaceDoc?: (d: FlowDoc | MindDoc) => void;
 } | null>(null);
@@ -172,7 +200,14 @@ function toggleExport(e: MouseEvent) {
   exportAt.value = exportAt.value ? null : { x: r.right - 200, y: r.bottom + 4 };
 }
 
-function currentSvg() {
+watch(() => props.tab.path, (path, _, cleanup) => {
+  editors.bind(path, collectDraft);
+  cleanup(() => editors.unbind(path, collectDraft));
+}, { immediate: true });
+
+async function currentSvg() {
+  editor.value?.confirmEdit();
+  await nextTick();
   const svg = editor.value?.svgElement();
   if (!svg) throw new Error("图还没有显示出来");
   return buildSvg(svg);
@@ -185,14 +220,14 @@ async function exportFile(format: "png" | "svg") {
     filters: [{ name: format.toUpperCase(), extensions: [format] }],
   });
   if (!dest) return;
-  const svg = currentSvg();
+  const svg = await currentSvg();
   if (format === "svg") await api.writeTextFile(dest, svg.text);
   else await api.writeBinaryFile(dest, new Uint8Array(await (await svgToPng(svg)).arrayBuffer()));
   notice.inform(`已导出到 ${dest}`);
 }
 
 async function copyImage() {
-  const png = await svgToPng(currentSvg());
+  const png = await svgToPng(await currentSvg());
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   notice.inform("已复制为图片");
 }
@@ -317,6 +352,8 @@ onBeforeUnmount(() => diagram.detach(handle));
       :path="tab.path"
       :zoom="zoom"
       :collapsed-paths="collapsed"
+      :tab="tab"
+      @typing="onTyping"
       @change="onChange"
       @zoom="setZoom"
       @collapse="setCollapsed"
@@ -332,6 +369,8 @@ onBeforeUnmount(() => diagram.detach(handle));
       ref="editor"
       :doc="result.doc as FlowDoc"
       :zoom="zoom"
+      :tab="tab"
+      @typing="onTyping"
       @change="onChange"
       @zoom="setZoom"
       @stats="onStats"

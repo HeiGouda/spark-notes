@@ -153,6 +153,7 @@ async function commit(s: SheetItem, viaBlur: boolean) {
 }
 
 function onRenameKey(e: KeyboardEvent, s: SheetItem) {
+  if (e.isComposing) return;
   e.stopPropagation();
   if (e.key === "Enter") {
     e.preventDefault();

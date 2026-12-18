@@ -61,7 +61,10 @@ export interface Candidate {
 
 function stemCounts(all: string[]): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const p of all) counts.set(stemOf(p).toLowerCase(), (counts.get(stemOf(p).toLowerCase()) ?? 0) + 1);
+  for (const p of all) {
+    const stem = stemOf(p).toLowerCase();
+    counts.set(stem, (counts.get(stem) ?? 0) + 1);
+  }
   return counts;
 }
 
@@ -79,27 +82,41 @@ function toCandidate(path: string, counts: Map<string, number>): Candidate {
   };
 }
 
-/** 双向链接补全候选（笔记和图）：名称以查询词开头的排前面；有同名时写入带路径的形式；图带类型后缀 */
-export function linkCandidates(query: string, all: string[], exclude?: string): Candidate[] {
+/** 每次文件树更新只排序一次。匹配前缀与其他命中各自保持原来的顺序。 */
+export function indexLinks(paths: string[]) {
+  const collator = new Intl.Collator("zh-CN");
+  const rows = paths.map(path => {
+    const name = docName(path);
+    return {
+      path, name: name.toLowerCase(), length: name.length,
+      kind: docKind(path) === "note" ? 0 : 1,
+      label: sheetLabel(path).toLowerCase(), target: stripMd(path).toLowerCase(),
+    };
+  }).sort((a, b) => a.length - b.length || a.kind - b.kind || collator.compare(a.path, b.path));
+  return { rows, counts: stemCounts(paths), known: new Set(paths) };
+}
+
+type LinkIndex = ReturnType<typeof indexLinks>;
+
+export function linkCandidates(query: string, all: string[] | LinkIndex, exclude?: string, limit = Infinity): Candidate[] {
   const q = query.trim().toLowerCase();
-  const counts = stemCounts(all);
-  return all
-    .filter((p) => p !== exclude)
-    .map((p) => ({ path: p, name: docName(p) }))
-    .filter(({ path, name }) => !q || name.toLowerCase().includes(q) || sheetLabel(path).toLowerCase().includes(q) || stripMd(path).toLowerCase().includes(q))
-    .sort((a, b) => {
-      const pa = a.name.toLowerCase().startsWith(q) ? 0 : 1;
-      const pb = b.name.toLowerCase().startsWith(q) ? 0 : 1;
-      const ka = docKind(a.path) === "note" ? 0 : 1;
-      const kb = docKind(b.path) === "note" ? 0 : 1;
-      return pa - pb || a.name.length - b.name.length || ka - kb || a.path.localeCompare(b.path, "zh-CN");
-    })
-    .map(({ path }) => toCandidate(path, counts));
+  const { rows, counts } = Array.isArray(all) ? indexLinks(all) : all;
+  const first: string[] = [];
+  const rest: string[] = [];
+  for (const row of rows) {
+    if (row.path === exclude) continue;
+    if (row.name.startsWith(q)) {
+      first.push(row.path);
+      if (first.length >= limit) break;
+    } else if (rest.length < limit && (row.name.includes(q) || row.label.includes(q) || row.target.includes(q))) {
+      rest.push(row.path);
+    }
+  }
+  return first.concat(rest).slice(0, limit).map(path => toCandidate(path, counts));
 }
 
 /** 正文搜索命中的笔记转成补全候选：只要笔记，去掉当前笔记，保持搜索结果的顺序 */
-export function contentCandidates(hits: string[], all: string[], exclude?: string): Candidate[] {
-  const counts = stemCounts(all);
-  const known = new Set(all);
+export function contentCandidates(hits: string[], all: string[] | LinkIndex, exclude?: string): Candidate[] {
+  const { counts, known } = Array.isArray(all) ? { counts: stemCounts(all), known: new Set(all) } : all;
   return hits.filter((p) => p !== exclude && known.has(p) && docKind(p) === "note").map((p) => toCandidate(p, counts));
 }

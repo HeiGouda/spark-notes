@@ -23,6 +23,17 @@ function scrollParent(view: EditorView): HTMLElement | null {
   return view.dom.closest(".editor");
 }
 
+/** 正文补全弹层使用视口坐标，空间不足时向上展开，并扣除界面缩放。 */
+export function positionEditorMenu(el: HTMLElement, at: { top: number; bottom: number; left: number }, maxHeight: number) {
+  const scale = Number(document.documentElement.style.zoom) || 1;
+  const below = (window.innerHeight - at.bottom) / scale - 12;
+  const above = at.top / scale - 12;
+  const up = below < maxHeight && above > below;
+  el.style.maxHeight = Math.max(0, Math.min(maxHeight, up ? above : below)) + "px";
+  el.style.left = Math.max(8, Math.min(at.left / scale, window.innerWidth / scale - el.offsetWidth - 8)) + "px";
+  el.style.top = Math.max(8, up ? at.top / scale - el.offsetHeight - 4 : at.bottom / scale + 4) + "px";
+}
+
 /* ---------- 浮动格式条 ---------- */
 
 interface BarButton {
@@ -217,11 +228,8 @@ class SlashMenu {
     if (!this.items.length) return this.hide();
     this.render();
     this.el.style.display = "block";
-    const at = view.coordsAtPos(p.from);
-    const h = this.el.offsetHeight;
-    const top = at.bottom + 4 + h > window.innerHeight ? at.top - h - 4 : at.bottom + 4;
-    this.el.style.left = `${Math.min(at.left, window.innerWidth - this.el.offsetWidth - 8)}px`;
-    this.el.style.top = `${Math.max(top, 8)}px`;
+    activeSlash = this;
+    positionEditorMenu(this.el, view.coordsAtPos(p.from), 300);
   }
 
   render() {
@@ -288,7 +296,6 @@ export function slashPlugin(host: FormatHost) {
     key: new PluginKey("ttnote-slash"),
     view: (view) => {
       menu = new SlashMenu(view, host);
-      activeSlash = menu;
       return {
         update: (v) => menu?.update(v),
         destroy: () => {
@@ -299,7 +306,7 @@ export function slashPlugin(host: FormatHost) {
     },
     props: {
       handleKeyDown: (_view, e) => {
-        if (!menu?.visible) return false;
+        if (!menu?.visible || e.isComposing) return false;
         if (e.key === "ArrowDown") menu.move(1);
         else if (e.key === "ArrowUp") menu.move(-1);
         else if (e.key === "Enter" || e.key === "Tab") menu.choose();

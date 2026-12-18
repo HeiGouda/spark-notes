@@ -1,11 +1,12 @@
 import { FOLDER_FILE, parseFolderStyles, type FolderStyles, type FolderStyle } from "../lib/folderStyle";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, baseName, dirOf, isWithin, remapPath, type TreeNode } from "../lib/api";
 import { filterHidden, parseSortConfig, sortTree, type CustomOrder, type SortConfig } from "../lib/treeSort";
 import { DOC_LABEL, docKind, imageParts, incomingImageName, isImagePath, type DocKind } from "../lib/doctype";
 import { imagePlaceDir } from "../lib/imageFile";
+import { indexLinks } from "../lib/links";
 import { bookOf, isBookPath, outsideBook } from "../lib/book";
 import { useSettingsStore, type SortKey } from "./settings";
 import { useBookStore } from "./book";
@@ -34,7 +35,8 @@ function findNode(nodes: TreeNode[], path: string): TreeNode | null {
 
 export const useVaultStore = defineStore("vault", () => {
   const root = ref<string | null>(null);
-  const tree = ref<TreeNode[]>([]);
+  // 扫描结果作为只读快照整批替换，避免把万篇文件的每个字段都转为响应式。
+  const tree = shallowRef<TreeNode[]>([]);
   const expanded = ref(new Set<string>());
   /** 文件树中选中的项（文件或文件夹），决定新建的位置 */
   const selected = ref<string | null>(null);
@@ -124,6 +126,7 @@ export const useVaultStore = defineStore("vault", () => {
 
   /** 双向链接能指向的所有路径：笔记、图和表格簿 */
   const linkPaths = computed(() => [...docPaths.value.filter((p) => !isImagePath(p)), ...bookPaths.value]);
+  const linkIndex = computed(() => indexLinks(linkPaths.value));
 
   /** 所有笔记的相对路径，用于双向链接补全 */
   const notePaths = computed(() => docPaths.value.filter((p) => docKind(p) === "note"));
@@ -249,6 +252,7 @@ export const useVaultStore = defineStore("vault", () => {
   }
 
   async function openVault(path: string, opts: { restore?: boolean } = {}): Promise<boolean> {
+    if (switching.value) return false;
     switching.value = true;
     try {
       return await doOpenVault(path, opts.restore !== false);
@@ -259,8 +263,6 @@ export const useVaultStore = defineStore("vault", () => {
 
   async function doOpenVault(path: string, restore: boolean): Promise<boolean> {
     const tabs = useTabsStore();
-    if (!(await tabs.closeAll())) return false;
-    tabs.resetHistory();
     let nodes: TreeNode[];
     try {
       lastScanWarning = null;
@@ -270,6 +272,9 @@ export const useVaultStore = defineStore("vault", () => {
       notice().report("打开笔记库失败", e);
       return false;
     }
+    // 先确认新库可读取，打开失败时保留原库标签和跳转历史。
+    if (!(await tabs.closeAll())) return false;
+    tabs.resetHistory();
     try {
       await api.allowAssets(path);
     } catch (e) {
@@ -277,22 +282,24 @@ export const useVaultStore = defineStore("vault", () => {
     }
     const settings = useSettingsStore();
     const ui = settings.vaultUi(path);
+    const search = useSearchStore();
+    search.reset();
     root.value = path;
     tree.value = nodes;
     expanded.value = new Set(ui.expanded);
-    const sort = await loadSort(path, { key: ui.sortKey, desc: ui.sortDesc });
+    const [sort, order, favorites, styles] = await Promise.all([
+      loadSort(path, { key: ui.sortKey, desc: ui.sortDesc }), loadOrder(path), loadFavorites(path), loadFolderStyles(path),
+    ]);
     sortKey.value = sort.key;
     sortDesc.value = sort.desc;
     hidden.value = Array.isArray(ui.hidden) ? ui.hidden.filter((p) => typeof p === "string") : [];
-    customOrder.value = await loadOrder(path);
-    favoriteList.value = await loadFavorites(path);
-    folderStyles.value = await loadFolderStyles(path);
+    customOrder.value = order;
+    favoriteList.value = favorites;
+    folderStyles.value = styles;
     selected.value = null;
     renaming.value = null;
     loadError.value = null;
     settings.setLastVault(path);
-    const search = useSearchStore();
-    search.reset();
     try {
       await api.watch(path);
     } catch (e) {
@@ -315,12 +322,14 @@ export const useVaultStore = defineStore("vault", () => {
     if (typeof picked === "string") await openVault(picked);
   }
 
+  let refreshId = 0;
   async function refresh(): Promise<void> {
+    const id = ++refreshId;
     if (!root.value) return;
     const path = root.value;
     try {
       const nodes = await scan(path);
-      if (root.value === path) tree.value = nodes;
+      if (id === refreshId && root.value === path) tree.value = nodes;
     } catch (e) {
       notice().report("刷新目录失败", e);
     }
@@ -367,7 +376,7 @@ export const useVaultStore = defineStore("vault", () => {
     const parts = path.split("/");
     const next = new Set(expanded.value);
     for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/"));
-    expanded.value = next;
+    if (next.size !== expanded.value.size) expanded.value = next;
   }
 
   /** 新建的目标文件夹：选中的文件夹 → 选中项或当前笔记所在文件夹 → 根目录；不会落在表格簿里面 */
@@ -709,6 +718,6 @@ export const useVaultStore = defineStore("vault", () => {
     root, tree, sortedTree, expanded, selected, renaming, sortKey, sortDesc, customOrder, favorites, loadError, switching, name,
     openVault, pickAndOpen, refresh, reloadConfig, appendToOrder, node, toggle, expand, collapseAll, reveal, targetDir,
     newNote, newDoc, newBook, createDocIn, newFolder, pickImages, addImageFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
-    folderStyles, folderStyleSavedTick, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, hidden, hide, unhide, unhideAll,
+    folderStyles, folderStyleSavedTick, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, linkIndex, hidden, hide, unhide, unhideAll,
   };
 });

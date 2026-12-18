@@ -89,14 +89,27 @@ function fileRow(path: string, indices: number[]): Row {
   };
 }
 
+const orderedFiles = computed(() => {
+  const collator = new Intl.Collator("zh-CN");
+  return vault.docPaths.map(path => ({ path, name: nameOf(path) }))
+    .sort((a, b) => collator.compare(a.name, b.name));
+});
+
 const fileRows = computed<Row[]>(() => {
   const all = vault.docPaths;
   const q = query.value.trim();
   if (!q) {
     // 最近打开的在前（跳转历史倒序），其余按名称
-    const recent = [...new Set([...tabs.history].reverse())].filter((p) => all.includes(p));
-    const rest = all.filter((p) => !recent.includes(p)).sort((a, b) => nameOf(a).localeCompare(nameOf(b), "zh-CN"));
-    return [...recent, ...rest].slice(0, FILE_LIMIT).map((p) => fileRow(p, []));
+    const known = new Set(all);
+    const recent = new Set([...tabs.history].reverse().filter(p => known.has(p)));
+    const paths = [...recent].slice(0, FILE_LIMIT);
+    if (paths.length < FILE_LIMIT) {
+      for (const { path } of orderedFiles.value) {
+        if (!recent.has(path)) paths.push(path);
+        if (paths.length === FILE_LIMIT) break;
+      }
+    }
+    return paths.map(p => fileRow(p, []));
   }
   return all
     .map((p) => {
@@ -147,6 +160,7 @@ function move(delta: number) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if (e.key === "ArrowDown") move(1);
   else if (e.key === "ArrowUp") move(-1);
   else if (e.key === "Enter") choose();

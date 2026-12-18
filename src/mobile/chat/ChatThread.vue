@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { useChatWindow } from "../../lib/chatWindow";
 import Icon from "../Icon.vue";
 import { formatTokens, modelLabel } from "../../lib/aiModels";
 import { presetOf } from "../../lib/ai";
@@ -20,6 +21,7 @@ const box = ref<HTMLTextAreaElement | null>(null);
 const picking = ref(false);
 
 const messages = computed(() => chat.current?.messages ?? []);
+const { first, shown, earlier } = useChatWindow(thread, messages, () => chat.current?.id);
 
 /** 更早的消息未发送时，分隔线画在第一条会发送的消息前面 */
 const dividerAt = computed(() => {
@@ -51,6 +53,12 @@ function messageHtml(m: ChatMsg): string {
   return html;
 }
 
+let follow = true;
+function onScroll() {
+  const el = thread.value;
+  if (el) follow = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
+}
+
 async function stickToBottom() {
   await nextTick();
   const el = thread.value;
@@ -58,12 +66,18 @@ async function stickToBottom() {
 }
 
 watch(() => chat.current?.id, () => {
+  follow = true;
   rendered.clear();
   void stickToBottom();
 });
-watch(() => messages.value[messages.value.length - 1]?.content, () => void stickToBottom());
+watch(() => messages.value[messages.value.length - 1]?.content, () => {
+  if (follow) void stickToBottom();
+});
 watch(() => props.open, (on) => {
-  if (on) void stickToBottom();
+  if (on) {
+    follow = true;
+    void stickToBottom();
+  }
 });
 
 function grow() {
@@ -81,6 +95,7 @@ async function copy(m: ChatMsg) {
 
 async function send() {
   if (!canSend.value) return;
+  follow = true;
   try {
     await chat.send();
   } catch (e) {
@@ -102,12 +117,13 @@ function pick(id: string) {
       <button class="ib" title="新对话" @click="emit('fresh')"><Icon name="pen" /></button>
       <slot name="extra"></slot>
     </div>
-    <div ref="thread" class="chat-thread">
+    <div ref="thread" class="chat-thread" @scroll.passive="onScroll">
       <div v-if="!messages.length" class="chat-empty">
         <span class="mark"><Icon name="spark" :size="26" /></span>
         <p>有什么想问的？</p>
       </div>
-      <template v-for="(m, i) in messages" :key="m.id">
+      <button v-if="first" type="button" class="thread-earlier" @click="earlier">查看更早的消息（还剩 {{ first }} 条）</button>
+      <template v-for="{ m, i } in shown" :key="m.id">
         <div v-if="i === dividerAt" class="chat-div">更早的 {{ chat.plan.omitted }} 条消息未发送给 AI</div>
         <div class="bubble" :class="m.role">
           <div v-if="m.role === 'assistant'" class="byline"><span><Icon name="spark" :size="19" /></span>Spark 助手</div>

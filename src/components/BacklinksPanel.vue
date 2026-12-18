@@ -17,16 +17,30 @@ const search = useSearchStore();
 const items = ref<Backlink[]>([]);
 const open = ref(false);
 
-async function load() {
-  if (!vault.root || !search.ready) return;
-  try {
-    items.value = await api.backlinks(vault.root, props.path);
-  } catch (e) {
-    useNoticeStore().report("读取反向链接失败", e);
-  }
-}
-
-watch(() => [props.path, search.version, search.ready], load, { immediate: true });
+// 后台保留的编辑器不参与每次索引刷新，切回来时只加载过期数据。
+let loadedVersion = -1;
+let loadedRoot: string | null = null;
+let loadedPath = "";
+watch([() => vault.root, () => props.path, () => tabs.activePath, () => search.version, () => search.ready],
+  async ([root, path, active, version, ready], _, cleanup) => {
+    if (root !== loadedRoot || path !== loadedPath || !ready) {
+      items.value = [];
+      loadedVersion = -1;
+    }
+    if (!root || !ready || path !== active || version === loadedVersion) return;
+    let cancelled = false;
+    cleanup(() => { cancelled = true; });
+    try {
+      const result = await api.backlinks(root, path);
+      if (cancelled) return;
+      items.value = result;
+      loadedRoot = root;
+      loadedPath = path;
+      loadedVersion = version;
+    } catch (e) {
+      if (!cancelled) useNoticeStore().report("读取反向链接失败", e);
+    }
+  }, { immediate: true });
 
 /** 把行里的 [[...]] 显示成链接文字，并标出来 */
 function segments(line: string) {

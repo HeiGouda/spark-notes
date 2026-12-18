@@ -69,7 +69,13 @@ export const useTabsStore = defineStore("tabs", () => {
     return tabs.value.find((t) => t.path === path);
   }
 
+  // 预览读取可能乱序完成，只有最近一次导航可以改变焦点。
+  let navigation = 0;
+  let vaultGeneration = 0;
+  const opening = new Map<string, Promise<Tab | null>>();
+
   function setActive(path: string | null, record = true) {
+    navigation++;
     activePath.value = path;
     if (!path) return;
     useVaultStore().reveal(path);
@@ -138,27 +144,41 @@ export const useTabsStore = defineStore("tabs", () => {
       return true;
     }
     const preview = opts.preview ?? false;
+    const request = ++navigation;
+    const root = useVaultStore().root;
+    const generation = vaultGeneration;
     const existing = find(path);
     if (existing) {
       if (!preview) existing.preview = false;
       setActive(path, opts.record ?? true);
       return true;
     }
+    // 单击、双击共享一次读取。固定打开即便稍后失去焦点也保留为后台标签。
+    let read = opening.get(path);
+    if (!read) {
+      read = load(path, preview);
+      opening.set(path, read);
+    }
     let tab: Tab | null;
     try {
-      tab = await load(path, preview);
+      tab = await read;
     } catch (e) {
-      useNoticeStore().report(`打开笔记失败 ${path}`, e);
+      if (generation === vaultGeneration && request === navigation) useNoticeStore().report(`打开笔记失败 ${path}`, e);
       return false;
+    } finally {
+      if (opening.get(path) === read) opening.delete(path);
     }
-    if (!tab) return false;
+    if (!tab || generation !== vaultGeneration || root !== useVaultStore().root) return false;
+    const current = request === navigation;
+    if (!current && preview) return false;
     // 读取期间同一笔记的另一次打开可能已经先完成
     const raced = find(path);
     if (raced) {
       if (!preview) raced.preview = false;
-      setActive(path, opts.record ?? true);
+      if (current) setActive(path, opts.record ?? true);
       return true;
     }
+    tab.preview = preview;
     // 先把编辑器里尚未经防抖同步的修改收进来，已编辑的预览标签页会因此被固定，不会被替换
     if (preview) useEditorStore().pull();
     const reusable = preview ? tabs.value.findIndex((t) => t.preview && t.status === "saved") : -1;
@@ -168,7 +188,7 @@ export const useTabsStore = defineStore("tabs", () => {
       const at = tabs.value.findIndex((t) => t.path === activePath.value);
       tabs.value.splice(at >= 0 ? at + 1 : tabs.value.length, 0, tab);
     }
-    setActive(path, opts.record ?? true);
+    if (current) setActive(path, opts.record ?? true);
     return true;
   }
 
@@ -229,7 +249,16 @@ export const useTabsStore = defineStore("tabs", () => {
     schedule(tab.path);
   }
 
+  // 节点输入先标脏，保存时再按路径收集，避免每次按键都序列化整张图。
+  const pendingDiagram = new WeakSet<Tab>();
+  function diagramInput(tab: Tab, pending: boolean) {
+    if (pending) pendingDiagram.add(tab);
+    else if (!pendingDiagram.delete(tab)) return;
+    touch(tab);
+  }
+
   function unchanged(tab: Tab) {
+    if (pendingDiagram.has(tab)) return false;
     return tab.body === tab.savedBody && tab.frontMatter === tab.savedFrontMatter;
   }
 
@@ -256,10 +285,9 @@ export const useTabsStore = defineStore("tabs", () => {
     if (early?.kind === "image") return true;
     useEditorStore().pull(path);
     cancelTimer(path);
-    const running = inflight.get(path);
-    if (running) {
-      await running;
-    }
+    // 同一轮写入可能有多个等待者，醒来后重新检查，避免同时写回不同快照。
+    while (inflight.has(path)) await inflight.get(path);
+    if (find(path) !== early) return true;
     const tab = find(path);
     const vault = useVaultStore();
     if (!tab || !vault.root || tab.kind === "image") return true;
@@ -324,7 +352,16 @@ export const useTabsStore = defineStore("tabs", () => {
   async function close(path: string): Promise<boolean> {
     const tab = find(path);
     if (!tab) return true;
-    if (!(await save(path))) {
+    let saved = await save(path);
+    // 写盘期间用户还可以输入。关闭前再收一次编辑器的防抖内容。
+    while (saved && find(path) === tab) {
+      useEditorStore().pull(path);
+      if (unchanged(tab) && !inflight.has(path)) break;
+      if (tab.draft || tab.kind === "image" || !useVaultStore().root) break;
+      saved = await save(path);
+    }
+    if (find(path) !== tab) return true;
+    if (!saved) {
       const discard = await ask(`“${tab.name}”保存失败：${tab.error}\n\n仍要关闭并放弃未保存的修改吗？`, {
         title: "Spark",
         kind: "warning",
@@ -333,7 +370,7 @@ export const useTabsStore = defineStore("tabs", () => {
       });
       if (!discard) return false;
     }
-    removeTab(path);
+    if (find(path) === tab) removeTab(path);
     return true;
   }
 
@@ -420,19 +457,30 @@ export const useTabsStore = defineStore("tabs", () => {
   /** 从磁盘重新读取（例如改名后附件引用已被更新），调用前应已保存 */
   async function reload(path: string) {
     const idx = tabs.value.findIndex((t) => t.path === path);
-    if (idx < 0) return;
+    if (idx < 0) return false;
     if (tabs.value[idx].kind === "image" || isImagePath(path)) {
       tabs.value[idx].kind = "image";
       tabs.value[idx].name = nameOf(path);
       tabs.value[idx].preview = false;
       bumpImage(path);
-      return;
+      return true;
     }
+    const original = tabs.value[idx];
+    const { body, frontMatter } = original;
     try {
-      const fresh = await load(path, tabs.value[idx].preview);
-      if (fresh) tabs.value.splice(idx, 1, fresh);
+      const fresh = await load(path, original.preview);
+      if (!fresh || find(path) !== original) return false;
+      useEditorStore().pull(path);
+      if (original.body !== body || original.frontMatter !== frontMatter) {
+        useNoticeStore().inform("重新读取期间笔记有新编辑，已保留当前内容");
+        return false;
+      }
+      fresh.preview = original.preview;
+      tabs.value.splice(tabs.value.indexOf(original), 1, fresh);
+      return true;
     } catch (e) {
       useNoticeStore().report(`重新读取笔记失败 ${path}`, e);
+      return false;
     }
   }
 
@@ -466,6 +514,9 @@ export const useTabsStore = defineStore("tabs", () => {
   }
 
   function resetHistory() {
+    vaultGeneration++;
+    opening.clear();
+    pendingReveal.value = null;
     history.value = [];
     historyIndex.value = -1;
   }
@@ -475,7 +526,8 @@ export const useTabsStore = defineStore("tabs", () => {
 
   async function openAt(path: string, target: { heading?: string; text?: string }, preview = false) {
     pendingReveal.value = { path, ...target };
-    if (!(await open(path, { preview }))) pendingReveal.value = null;
+    const pending = pendingReveal.value;
+    if (!(await open(path, { preview })) && pendingReveal.value === pending) pendingReveal.value = null;
   }
 
   /** 文件被外部程序修改：未编辑的标签页直接重新载入；有未保存修改时询问 */
@@ -521,7 +573,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   return {
     tabs, activePath, active, canBack, canForward, history, editedTick, savedTick,
-    open, openDraft, finalizeDraft, pin, update, setTags, save, saveActive, flushAll, flushUnder, close, closeMany, closeGroup, groupKey, closeAll, closeOthers, closeRight,
+    open, openDraft, finalizeDraft, pin, update, diagramInput, setTags, save, saveActive, flushAll, flushUnder, close, closeMany, closeGroup, groupKey, closeAll, closeOthers, closeRight,
     activate, cycle, reorder, orderByGroup, back, forward, remap, reload, dropUnder, restore, resetHistory,
     pendingReveal, openAt, onExternalChange, restoring,
   };

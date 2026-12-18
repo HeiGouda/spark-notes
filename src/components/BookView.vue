@@ -35,6 +35,7 @@ interface FoliateView extends HTMLElement {
   deleteAnnotation: (a: { value: string }) => Promise<unknown>;
   book: { toc?: TocItem[]; rendition?: { layout?: string; spread?: string } };
   renderer?: HTMLElement & {
+    getContents?: () => { index: number; doc: Document }[];
     setStyles?: (css: string) => void;
     scrollBy?: (x: number, y: number) => void;
     commitZoom?: (zoom: number, fx: number, fy: number, x: number, y: number) => void;
@@ -111,6 +112,8 @@ let view: FoliateView | null = null;
 let marked = "";
 let hintTimer = 0;
 let findGen = 0;
+const findProgress = ref(0);
+let submittedQuery = "";
 let wheelAcc = 0;
 let fontAcc = 0;
 let alive = true;
@@ -121,9 +124,11 @@ let pdfMark: { query: string; nth: number; index: number } | null = null;
 let grabDragged = false;
 let grabX = 0;
 let grabY = 0;
-const pageDocs = new Map<number, Document>();
+// 只访问渲染器当前持有的页，避免整本书读完后仍引用所有卸载的 iframe。
+function visiblePages() {
+  return view?.renderer?.getContents?.() ?? [];
+}
 const wiredDocs = new WeakSet<Document>();
-const unlistenDocs: Array<() => void> = [];
 
 function markMoved() {
   userMoved = true;
@@ -304,7 +309,7 @@ function zoomed(): boolean {
 function selecting(doc?: Document | null): boolean {
   const docs: Document[] = [];
   if (doc) docs.push(doc);
-  for (const item of pageDocs.values()) docs.push(item);
+  for (const item of visiblePages()) if (item.doc !== doc) docs.push(item.doc);
   const outer = pageEl.value?.ownerDocument;
   if (outer) docs.push(outer);
   return textSelected(docs.map((item) => {
@@ -313,12 +318,17 @@ function selecting(doc?: Document | null): boolean {
   }));
 }
 
+// iframe 的元素和主窗口使用不同的构造函数，不能跨窗口用 instanceof 判断。
+function frameElement(t: EventTarget | null): Element | null {
+  return (t as Node | null)?.nodeType === Node.ELEMENT_NODE ? t as Element : null;
+}
+
 function typingTarget(t: EventTarget | null): boolean {
-  return t instanceof HTMLElement && !!t.closest("input, textarea");
+  return !!frameElement(t)?.closest("input, textarea");
 }
 
 function blocksBookKeys(t: EventTarget | null): boolean {
-  return t instanceof Element && !!t.closest("input, textarea, .book-find, .set-pop");
+  return !!frameElement(t)?.closest("input, textarea, .book-find, .set-pop");
 }
 
 function flatToc(items: TocItem[] = [], depth = 0, out: { id: number | null; label: string; href: string; depth: number }[] = []) {
@@ -340,19 +350,18 @@ function excerptText(excerpt?: Excerpt): string {
 }
 
 function clearPdfMarks() {
-  for (const doc of pageDocs.values()) doc.querySelectorAll(".spark-hit").forEach((el) => el.remove());
+  for (const { doc } of visiblePages()) doc.querySelectorAll(".spark-hit").forEach((el) => el.remove());
 }
 
 function textParts(root: Node): { node: Text; start: number }[] {
   const doc = root.ownerDocument ?? document;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const parts: { node: Text; start: number }[] = [];
-  let full = "";
+  let length = 0;
   while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (!(node instanceof Text)) continue;
-    parts.push({ node, start: full.length });
-    full += node.data;
+    const node = walker.currentNode as Text;
+    parts.push({ node, start: length });
+    length += node.length;
   }
   return parts;
 }
@@ -387,8 +396,7 @@ function paintPdf(doc: Document, queryText: string, nth: number) {
   const range = doc.createRange();
   range.setStart(start.node, start.offset);
   range.setEnd(end.node, end.offset);
-  const host = root instanceof HTMLElement ? root : null;
-  if (!host) return;
+  const host = root;
   const base = host.getBoundingClientRect();
   for (const rect of range.getClientRects()) {
     if (rect.width < 0.5 && rect.height < 0.5) continue;
@@ -407,7 +415,7 @@ function paintPdf(doc: Document, queryText: string, nth: number) {
 }
 
 function paintPdfWhenReady(section: number): Promise<void> {
-  const doc = pageDocs.get(section);
+  const doc = visiblePages().find(item => item.index === section)?.doc;
   if (!doc || !pdfMark) return Promise.resolve();
   const run = () => {
     if (!pdfMark || pdfMark.index !== section) return;
@@ -446,14 +454,17 @@ async function clearMark() {
 async function showHit(index: number) {
   const hit = hits.value[index];
   if (!hit || !view) return;
+  const gen = findGen;
   hitAt.value = index;
   try {
     await clearMark();
+    if (!alive || gen !== findGen || hitAt.value !== index) return;
     markMoved();
     await view.goTo(hit.cfi);
+    if (!alive || gen !== findGen || hitAt.value !== index) return;
     if (tab.value && /\.pdf$/i.test(tab.value.fileName)) {
       const section = cfiSection(hit.cfi) ?? 0;
-      pdfMark = { query: query.value.trim(), nth: hitOccurrence(hits.value.map((item) => item.cfi), index), index: section };
+      pdfMark = { query: submittedQuery, nth: hitOccurrence(hits.value.map((item) => item.cfi), index), index: section };
       await paintPdfWhenReady(section);
       return;
     }
@@ -462,15 +473,17 @@ async function showHit(index: number) {
     await view.addAnnotation({ value });
     marked = value;
   } catch (e) {
-    notice.report("跳到查找结果失败", e);
+    if (alive && gen === findGen) notice.report("跳到查找结果失败", e);
   }
 }
 
 async function runFind(text: string) {
   const gen = ++findGen;
+  pdfMark = null;
   hits.value = [];
   hitAt.value = 0;
   await clearMark();
+  if (!alive || gen !== findGen) return;
   view?.clearSearch();
   const q = text.trim();
   if (!q || !view) {
@@ -480,17 +493,20 @@ async function runFind(text: string) {
   }
   searched.value = true;
   finding.value = true;
+  submittedQuery = q;
+  findProgress.value = 0;
   const found: Hit[] = [];
   try {
     for await (const item of view.search({ query: q })) {
       if (gen !== findGen) return;
       if (item === "done") break;
+      if (item.progress != null) findProgress.value = Math.floor(100 * item.progress);
       if (item.subitems) {
         for (const sub of item.subitems) found.push({ cfi: sub.cfi, text: excerptText(sub.excerpt) || q });
       } else if (item.cfi) found.push({ cfi: item.cfi, text: excerptText(item.excerpt) || q });
     }
-    view.clearSearch();
     if (gen !== findGen) return;
+    view.clearSearch();
     hits.value = found;
     if (found.length) await showHit(0);
   } catch (e) {
@@ -500,7 +516,8 @@ async function runFind(text: string) {
   }
 }
 
-function submitFind() {
+function submitFind(event?: Event) {
+  if (event instanceof KeyboardEvent && event.isComposing) return;
   void runFind(submittedFindQuery(query.value, true) ?? "");
 }
 
@@ -514,6 +531,7 @@ function closeFind() {
   if (!findOpen.value) return;
   findOpen.value = false;
   findGen++;
+  finding.value = false;
   pdfMark = null;
   void clearMark();
   view?.clearSearch();
@@ -564,8 +582,8 @@ function grabEligible(target: EventTarget | null, doc?: Document | null): boolea
     pdf: /\.pdf$/i.test(name),
     zoomed: zoomed(),
     typing: typingTarget(target),
-    findFocused: target instanceof Element && !!target.closest(".book-find"),
-    settingsFocused: target instanceof Element && !!target.closest(".set-pop"),
+    findFocused: !!frameElement(target)?.closest(".book-find"),
+    settingsFocused: !!frameElement(target)?.closest(".set-pop"),
     selecting: selecting(doc),
   });
 }
@@ -796,19 +814,12 @@ async function zoomImage(img: HTMLImageElement) {
 }
 
 function onDocClick(doc: Document) {
-  if (!wiredDocs.has(doc)) {
-    wiredDocs.add(doc);
-    const onDown = () => {
-      closeFloatingFromBook();
-    };
-    doc.addEventListener("mousedown", onDown, true);
-    unlistenDocs.push(() => doc.removeEventListener("mousedown", onDown, true));
-  }
+  doc.addEventListener("mousedown", closeFloatingFromBook, true);
   doc.addEventListener("click", (ev) => {
-    const t = ev.target;
-    if (!(t instanceof Element) || t.closest("a[href]")) return;
+    const t = frameElement(ev.target);
+    if (!t || t.closest("a[href]")) return;
     const img = t.closest("img");
-    if (img instanceof HTMLImageElement) void zoomImage(img);
+    if (img) void zoomImage(img);
   });
   doc.addEventListener("keydown", (ev) => onBookKey(ev, doc), true);
   doc.addEventListener("wheel", (ev) => onWheel(ev, doc), { passive: false });
@@ -879,6 +890,7 @@ onMounted(async () => {
     // foliate-js 是没有类型声明的浏览器模块
     // @ts-expect-error 见上一行
     const mod = await import("../../vendor/foliate-js/view.js");
+    if (!alive) return;
     const node = document.createElement("foliate-view") as unknown as FoliateView;
     node.style.cssText = "display:block;width:100%;height:100%";
     node.setAttribute("horizontal", "");
@@ -886,6 +898,7 @@ onMounted(async () => {
     view = node;
     // @ts-expect-error foliate-js 的脚注模块没有类型声明
     const notesMod = await import("../../vendor/foliate-js/footnotes.js") as { FootnoteHandler: new () => { handle: (book: unknown, ev: Event) => unknown; addEventListener: (type: string, fn: (ev: Event) => void) => void } };
+    if (!alive) return;
     const notes = new notesMod.FootnoteHandler();
     notes.addEventListener("render", (ev: Event) => {
       const detail = (ev as CustomEvent<{ doc?: Document; view?: { close?: () => void } }>).detail;
@@ -899,7 +912,8 @@ onMounted(async () => {
     node.addEventListener("load", ((e: Event) => {
       const detail = (e as CustomEvent<{ doc: Document; index?: number }>).detail;
       const doc = detail.doc;
-      if (typeof detail.index === "number") pageDocs.set(detail.index, doc);
+      if (!alive || wiredDocs.has(doc)) return;
+      wiredDocs.add(doc);
       onDocClick(doc);
       doc.addEventListener("spark-text-layer", () => {
         if (!pdfMark || pdfMark.index !== detail.index) return;
@@ -913,6 +927,7 @@ onMounted(async () => {
       else notice.inform("打不开这个链接");
     }) as EventListener);
     node.addEventListener("relocate", ((e: Event) => {
+      if (!alive) return;
       const d = (e as CustomEvent<{
         fraction?: number;
         cfi?: string;
@@ -946,9 +961,12 @@ onMounted(async () => {
     if (/\.txt$/i.test(opened.name)) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`读取书籍失败：HTTP ${res.status}`);
-      await node.open(txtBook(decodeTxt(new Uint8Array(await res.arrayBuffer())), opened.name));
+      const bytes = await res.arrayBuffer();
+      if (!alive) return;
+      await node.open(txtBook(decodeTxt(new Uint8Array(bytes)), opened.name));
     } else {
-      const book = await mod.makeBook(url) as { rendition?: { spread?: string }; transformTarget?: EventTarget };
+      const book = await mod.makeBook(url) as { destroy?: () => void; rendition?: { spread?: string }; transformTarget?: EventTarget };
+      if (!alive) return book.destroy?.();
       if (book.rendition) book.rendition.spread = "none";
       book.transformTarget?.addEventListener("data", (ev: Event & { detail?: { data?: unknown } }) => {
         if (typeof ev.detail?.data === "string") ev.detail.data = ev.detail.data.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
@@ -982,6 +1000,7 @@ onMounted(async () => {
     pageEl.value?.focus();
     void pullCloud(current.id, local);
   } catch (e) {
+    if (!alive) return;
     const message = openFailText(current.fileName, e);
     error.value = `《${bookStem(current.fileName)}》打不开：${message}`;
     opening.value = false;
@@ -1026,8 +1045,6 @@ onBeforeUnmount(() => {
   findGen++;
   window.clearTimeout(hintTimer);
   document.removeEventListener("mousedown", onPointerDown, true);
-  for (const unlisten of unlistenDocs) unlisten();
-  unlistenDocs.length = 0;
   if (reading.bridge?.toggleToc === toggleToc) reading.bridge = null;
   reading.readStatus = null;
   try {
@@ -1110,7 +1127,7 @@ onBeforeUnmount(() => {
           <button class="book-find-go" type="button" @click="submitFind">搜索</button>
           <button class="book-find-x" type="button" title="关闭" aria-label="关闭查找" @click="closeFind">关闭</button>
         </div>
-        <span class="book-find-n">{{ finding ? "查找中…" : searched ? (hits.length ? `${hitAt + 1} / ${hits.length}` : "无结果") : "" }}</span>
+        <span class="book-find-n">{{ finding ? `查找中 ${findProgress}%` : searched ? (hits.length ? `${hitAt + 1} / ${hits.length}` : "无结果") : "" }}</span>
         <ul v-if="hits.length" class="book-hits">
           <li v-for="(hit, i) in hits" :key="hit.cfi + i"><button type="button" :class="{ on: i === hitAt }" @click="showHit(i)">{{ hit.text }}</button></li>
         </ul>

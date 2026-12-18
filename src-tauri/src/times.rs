@@ -120,11 +120,9 @@ fn short_hash(bytes: &[u8]) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn content_hash(root: &Path, rel: &str) -> Result<String, String> {
-    let path = vault::resolve(root, rel)?;
-    let meta = fs::metadata(&path).map_err(|e| format!("读取文件信息失败 {rel}：{e}"))?;
-    let size = meta.len();
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+fn content_hash(root: &Path, node: &TreeNode) -> Result<String, String> {
+    let rel = node.path.as_str();
+    let (size, mtime) = node.fingerprint.unwrap_or_default();
     let mut cache = hash_cache().lock().map_err(|_| "时间记录状态异常".to_string())?;
     let files = cache.entry(root.to_path_buf()).or_default();
     if let Some((s, m, h)) = files.get(rel) {
@@ -132,6 +130,7 @@ fn content_hash(root: &Path, rel: &str) -> Result<String, String> {
             return Ok(h.clone());
         }
     }
+    let path = vault::resolve(root, rel)?;
     let bytes = fs::read(&path).map_err(|e| format!("读取失败 {rel}：{e}"))?;
     let hash = short_hash(&bytes);
     files.insert(rel.to_string(), (size, mtime, hash.clone()));
@@ -194,6 +193,12 @@ fn reconcile(root: &Path, nodes: &[TreeNode], times: &mut Times) {
     flatten(nodes, &mut all);
     let present: HashSet<&str> = all.iter().map(|n| n.path.as_str()).collect();
     times.retain(|k, _| present.contains(k.as_str()));
+    if let Ok(mut cache) = hash_cache().lock() {
+        cache.retain(|dir, _| dir == root);
+        if let Some(files) = cache.get_mut(root) {
+            files.retain(|key, _| present.contains(key.as_str()));
+        }
+    }
 
     let adopting = all.iter().any(|n| !n.is_dir && !times.contains_key(&n.path));
     let git_times = if adopting {
@@ -207,7 +212,7 @@ fn reconcile(root: &Path, nodes: &[TreeNode], times: &mut Times) {
     let now = now_ms();
     for n in all.iter().filter(|n| !n.is_dir) {
         // 扫描之后文件又被删掉或正在写入时读不到，留到下次
-        let Ok(hash) = content_hash(root, &n.path) else { continue };
+        let Ok(hash) = content_hash(root, n) else { continue };
         let fs_modified = n.modified_ms.unwrap_or(now);
         if let Some(s) = times.get_mut(&n.path) {
             if s.hash != hash {
@@ -320,9 +325,28 @@ pub fn forget(root: &Path, path: &str) -> Result<(), String> {
     save(root, &times)
 }
 
-/// 笔记的创建时间（打开笔记时显示）；还没有记录时返回 None
+/// 打开笔记只需要创建时间。只缓存最近一个库，配置被同步、重命名或重写后重新读取。
+struct CreatedCache {
+    root: PathBuf,
+    stamp: (SystemTime, u64),
+    values: HashMap<String, u64>,
+}
+
 pub fn created_of(root: &Path, rel: &str) -> Option<u64> {
-    load(root).ok()?.get(rel).map(|s| s.created)
+    static CACHE: Mutex<Option<CreatedCache>> = Mutex::new(None);
+    let meta = fs::metadata(root.join(REL)).ok()?;
+    let stamp = (meta.modified().ok()?, meta.len());
+    let mut cache = CACHE.lock().ok()?;
+    if let Some(entry) = cache.as_ref() {
+        if entry.root == root && entry.stamp == stamp {
+            return entry.values.get(rel).copied();
+        }
+    }
+    let times = load(root).ok()?;
+    let created = times.get(rel).map(|s| s.created);
+    let values = times.into_iter().map(|(p, s)| (p, s.created)).collect();
+    *cache = Some(CreatedCache { root: root.to_path_buf(), stamp, values });
+    created
 }
 
 #[cfg(test)]

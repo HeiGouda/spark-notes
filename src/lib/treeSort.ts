@@ -96,11 +96,12 @@ export function sortTree(
   const byName = (a: TreeNode, b: TreeNode) => compareNames(a.name, b.name);
   let cmp: (a: TreeNode, b: TreeNode) => number;
   if (key === "custom") {
-    const list = order[dir] ?? [];
-    const rank = (n: TreeNode) => {
-      const i = list.indexOf(childName(n));
-      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
-    };
+    const list = order[dir];
+    const ranks = new Map<string, number>();
+    if (Array.isArray(list)) list.forEach((name, i) => {
+      if (!ranks.has(name)) ranks.set(name, i);
+    });
+    const rank = (n: TreeNode) => ranks.get(childName(n)) ?? Number.MAX_SAFE_INTEGER;
     cmp = (a, b) => rank(a) - rank(b) || byName(a, b);
   } else {
     const field = key === "modified" ? "modifiedMs" : key === "created" ? "createdMs" : null;

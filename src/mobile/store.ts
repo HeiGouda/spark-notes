@@ -1,6 +1,6 @@
 import { FOLDER_FILE, parseFolderStyles, type FolderStyles } from "../lib/folderStyle";
 import { defineStore } from "pinia";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, shallowRef } from "vue";
 import { api, type TreeNode } from "../lib/api";
 import { parseSortConfig, type CustomOrder, type SortConfig } from "../lib/treeSort";
 import { mobileApi, type VaultConfig, type VaultInput } from "./api";
@@ -36,7 +36,7 @@ export const useMobile = defineStore("mobile", () => {
   const vaults = ref<VaultConfig[]>([]);
   const currentId = ref<string | null>(null);
   const root = ref<string | null>(null);
-  const tree = ref<TreeNode[]>([]);
+  const tree = shallowRef<TreeNode[]>([]);
   const order = ref<CustomOrder>({});
   /** 跟随电脑上的排序方式（`.ttnote/config/sort.json`） */
   const sort = ref<SortConfig>(DEFAULT_SORT);
@@ -104,7 +104,10 @@ export const useMobile = defineStore("mobile", () => {
     await persist();
   }
 
+  let treeRequest = 0;
+  let opening = 0;
   async function loadTree() {
+    const ticket = ++treeRequest;
     const dir = root.value;
     if (!dir) return;
     const [scan, ord, favs, sortRaw, styles] = await Promise.all([
@@ -114,7 +117,7 @@ export const useMobile = defineStore("mobile", () => {
       api.readConfig(dir, "sort.json").catch(() => null),
       readJson<unknown>(dir, FOLDER_FILE, {}),
     ]);
-    if (dir !== root.value) return;
+    if (ticket !== treeRequest || dir !== root.value) return;
     if (scan.warning) console.warn("读取文件时间记录失败", scan.warning);
     tree.value = scan.nodes;
     order.value = ord;
@@ -129,6 +132,8 @@ export const useMobile = defineStore("mobile", () => {
 
   /** 打开当前笔记库；下载过的库顺带检查一次云端更新（不等它结束） */
   async function openCurrent() {
+    const request = ++opening;
+    root.value = null;
     const id = currentId.value;
     recentImage.value = null;
     tree.value = [];
@@ -136,14 +141,17 @@ export const useMobile = defineStore("mobile", () => {
     folderStyles.value = {};
     sort.value = DEFAULT_SORT;
     favorites.value = [];
-    root.value = id ? await mobileApi.vaultRoot(id) : null;
-    if (!id || !root.value) return;
+    if (!id) return;
+    const path = await mobileApi.vaultRoot(id);
+    if (request !== opening || currentId.value !== id) return;
+    root.value = path;
     // 笔记里的图片走 asset 协议，要先放行这个笔记库的目录
     await api.allowAssets(root.value).catch((e) => console.warn("放行图片目录失败", e));
+    if (request !== opening || currentId.value !== id) return;
     const synced = (meta.value[id]?.lastSyncMs ?? 0) > 0;
     resetSync(synced ? "ok" : "never");
     await loadTree();
-    if (synced) void runSync();
+    if (synced && request === opening && currentId.value === id) void runSync();
   }
 
   async function init() {
@@ -198,9 +206,10 @@ export const useMobile = defineStore("mobile", () => {
   async function runSync(confirmed: string[] = []): Promise<void> {
     const id = currentId.value;
     if (!id) return;
-    if (inflight) {
+    while (inflight) {
       if (inflight.id === id && !confirmed.length) return inflight.promise;
       await inflight.promise;
+      if (currentId.value !== id) return;
     }
     const promise = doSync(id, confirmed).finally(() => {
       if (inflight?.promise === promise) inflight = null;
@@ -216,7 +225,7 @@ export const useMobile = defineStore("mobile", () => {
   async function selectVault(id: string) {
     currentId.value = id;
     await persist();
-    await openCurrent();
+    if (currentId.value === id) await openCurrent();
   }
 
   async function addVault(input: VaultInput, password: string) {

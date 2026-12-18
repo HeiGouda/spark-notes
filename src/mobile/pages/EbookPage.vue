@@ -1496,7 +1496,7 @@ async function spanFromCfi(cfi: string): Promise<{ section: number; start: numbe
   } catch {
     frag = null;
   }
-  if (!(frag instanceof Range)) return null;
+  if (!(frag instanceof (doc.defaultView?.Range ?? Range))) return null;
   const span = offsetsOf(doc, frag);
   if (span.end <= span.start) return null;
   return { section: index, start: span.start, end: span.end };
@@ -1796,7 +1796,7 @@ function adjacentText(node: Node, dir: 1 | -1): Text | null {
   const walker = node.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   walker.currentNode = node.nodeType === Node.TEXT_NODE ? node : (node.parentNode ?? root);
   const next = dir < 0 ? walker.previousNode() : walker.nextNode();
-  return next instanceof Text ? next : null;
+  return next?.nodeType === Node.TEXT_NODE ? next as Text : null;
 }
 
 /** 选区伸进了上一页或下一页时，把伸出去的那一头收回来 */
@@ -2111,7 +2111,14 @@ function scheduleSave(point: ReadPoint) {
 async function flush() {
   clearTimeout(saveTimer);
   if (ready.value && !error.value && pending) shelf.rememberReading(props.id, chapter.value, pending.fraction);
-  if (pending) await mobileApi.shelfSavePoint(props.id, pending).catch(() => {});
+  if (pending) {
+    try {
+      await mobileApi.shelfSavePoint(props.id, pending);
+    } catch (e) {
+      toast(`阅读进度保存失败：${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+  }
   if (shelf.vaultId) await mobileApi.shelfPushPoint(shelf.vaultId, shelf.remoteDir, props.id).catch((e) => toast(e instanceof Error ? e.message : String(e)));
 }
 
@@ -2248,12 +2255,14 @@ onMounted(async () => {
   if (!el) return;
   try {
     const opened = await mobileApi.shelfBookFile(props.id);
+    if (readerGone) return;
     title.value = bookStem(opened.name);
     pdfBook = opened.name.toLowerCase().endsWith(".pdf");
     pdfMode.value = pdfBook;
     bookPath = opened.path;
     // 先读上次的位置。PDF 一打开原生就报第 1 页，晚读的话进度已经被它存成第 1 页了
     const local = await mobileApi.shelfReadPoint(props.id).catch(() => null);
+    if (readerGone) return;
     if (pdfBook) {
       if (local && typeof local.section === "number" && local.section >= 0) pdfBridge()?.setPage(local.section);
       startPdf(bookPath);
@@ -2262,6 +2271,7 @@ onMounted(async () => {
     // foliate-js 是没有类型声明的浏览器模块
     // @ts-expect-error 见上一行
     const mod = await import("../../../vendor/foliate-js/view.js");
+    if (readerGone) return;
     const node = document.createElement("foliate-view") as unknown as FoliateView;
     node.style.cssText = "display:block;height:100%;width:100%";
     el.append(node);
@@ -2285,9 +2295,11 @@ onMounted(async () => {
     }) as EventListener);
     let openedSource = false;
     await sourceLibrary.init();
+    if (readerGone) return;
     if (sourceLibrary.record(props.id)) {
       // 书源书按章打开。失败就停在错误页，不能改去读那本还没有正文的 txt
       await sourceLibrary.hydrate(props.id);
+      if (readerGone) return;
       sourceLinked.value = true;
       await view.open(sourceLibrary.readerBook(props.id));
       openedSource = true;
@@ -2295,15 +2307,19 @@ onMounted(async () => {
     if (!openedSource && opened.name.toLowerCase().endsWith(".txt")) {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`读取书籍失败：HTTP ${res.status}`);
-      await view.open(txtBook(decodeTxt(new Uint8Array(await res.arrayBuffer())), opened.name));
+      const bytes = await res.arrayBuffer();
+      if (readerGone) return;
+      await view.open(txtBook(decodeTxt(new Uint8Array(bytes)), opened.name));
     } else if (!openedSource) {
       const book = await mod.makeBook(url);
+      if (readerGone) return book.destroy?.();
       book.transformTarget?.addEventListener("data", (ev: Event & { detail?: { data?: unknown } }) => {
         if (typeof ev.detail?.data === "string") ev.detail.data = ev.detail.data.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
       });
       if (pdfBook && pdfBridge()) stripPdfPaint(book);
       await view.open(book);
     }
+    if (readerGone) return node.close();
     view.addEventListener("draw-annotation", ((e: Event) => {
       const draw = (e as CustomEvent<{ draw: (fn: unknown, opts: unknown) => void }>).detail.draw;
       draw(underline, { color: palette.value.accent, width: 2 });
@@ -2323,7 +2339,7 @@ onMounted(async () => {
     view.addEventListener("relocate", ((e: Event) => {
       const d = (e as CustomEvent<{ fraction?: number; cfi?: string; section?: { current?: number }; tocItem?: { id?: number; label?: string; href?: unknown }; range?: Range }>).detail;
       // PDF 的页由原生画，网页阅读器停在哪页不算数，也不能拿它覆盖进度
-      if (pdfOn.value) return;
+      if (readerGone || pdfOn.value) return;
       // 进度条已经按全书比例写好目标。还停在目标章时，不用这次回报盖掉它
       if (scrubAnchor?.index !== d.section?.current) fraction.value = d.fraction ?? fraction.value;
       chapter.value = d.tocItem?.label ? horizontalPunct(d.tocItem.label.trim()) : chapter.value;
@@ -2376,11 +2392,19 @@ onMounted(async () => {
       if (lastLocation) await view.init({ lastLocation });
       else await view.init({ showTextStart: true });
     }
+    if (readerGone) return node.close();
     await revealWhenStyled();
+    if (readerGone) return;
+    const atSync = pending;
     void mobileApi
       .shelfSyncPoint(shelf.vaultId ?? "", shelf.remoteDir, props.id)
       .then(async (synced) => {
-        if (!synced.fromCloud || !synced.point || !view) return;
+        if (readerGone || !synced.fromCloud || !synced.point || !view) return;
+        // 等待云端期间用户已经翻页，保留新位置，不再跳回旧页。
+        if (pending !== atSync && pending) {
+          scheduleSave(pending);
+          return;
+        }
         const sameCfi = !!synced.point.cfi && synced.point.cfi === local?.cfi;
         const sameOffset = synced.point.section === local?.section && synced.point.charOffset === local?.charOffset;
         if (sameCfi && (synced.point.section == null || sameOffset)) return;
@@ -2397,6 +2421,7 @@ onMounted(async () => {
         toast(chapter.value ? `回到 ${chapter.value}` : "回到上次的位置");
       })
       .catch(() => {});
+    if (readerGone) return;
     fileName = opened.name;
     authorName = textOf(view.book.metadata?.author);
     await loadNotes().catch((e) => toast(e instanceof Error ? e.message : String(e)));

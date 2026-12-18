@@ -57,7 +57,7 @@ fn open_at(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, Option<fs::Metadata>)>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -70,14 +70,14 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             walk(root, &path, out);
         } else if ft.is_file() && doctype::is_doc(&name) {
             if let Ok(rel) = rel_of(root, &path) {
-                out.push((rel, path));
+                // Windows 的目录项已包含时间和大小，避免为每篇笔记另开一次文件句柄。
+                out.push((rel, path, entry.metadata().ok()));
             }
         }
     }
 }
 
 fn index_one(conn: &Connection, rel: &str, content: &str, mtime: i64, size: i64) -> rusqlite::Result<()> {
-    remove_one(conn, rel)?;
     let parsed = match doctype::kind_of(rel) {
         // 图没有标签和链接；无法显示的图只按文件名搜索
         Some(kind @ (DocKind::Mind | DocKind::Flow)) => crate::notes::Parsed {
@@ -87,33 +87,27 @@ fn index_one(conn: &Connection, rel: &str, content: &str, mtime: i64, size: i64)
         _ => parse(content),
     };
     let title = doctype::display_name(rel).to_string();
-    conn.execute(
-        "INSERT INTO notes(path, title, mtime, size, body) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![rel, title, mtime, size, parsed.body],
-    )?;
-    conn.execute(
-        "INSERT INTO fts(rowid, path, title, body, tags) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![conn.last_insert_rowid(), rel, tokenize(&title), tokenize(&parsed.body), tokenize(&parsed.tags.join(" "))],
-    )?;
+    conn.prepare_cached("INSERT INTO notes(path, title, mtime, size, body) VALUES (?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![rel, title, mtime, size, parsed.body])?;
+    conn.prepare_cached("INSERT INTO fts(rowid, path, title, body, tags) VALUES (?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![conn.last_insert_rowid(), rel, tokenize(&title), tokenize(&parsed.body), tokenize(&parsed.tags.join(" "))])?;
     for tag in &parsed.tags {
-        conn.execute("INSERT INTO tags(path, tag) VALUES (?1, ?2)", params![rel, tag])?;
+        conn.prepare_cached("INSERT INTO tags(path, tag) VALUES (?1, ?2)")?.execute(params![rel, tag])?;
     }
     for link in &parsed.links {
         let base = link_base(&link.target);
-        conn.execute(
-            "INSERT INTO links(src, raw, target, base, line) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![rel, link.raw, link.target, base, link.line],
-        )?;
+        conn.prepare_cached("INSERT INTO links(src, raw, target, base, line) VALUES (?1, ?2, ?3, ?4, ?5)")?
+            .execute(params![rel, link.raw, link.target, base, link.line])?;
     }
     Ok(())
 }
 
 fn remove_one(conn: &Connection, rel: &str) -> rusqlite::Result<()> {
     // fts 的 path 列不建索引，按 path 删除要扫全表；按 rowid 删除只需一次主键查找
-    conn.execute("DELETE FROM fts WHERE rowid = (SELECT rowid FROM notes WHERE path = ?1)", [rel])?;
-    conn.execute("DELETE FROM notes WHERE path = ?1", [rel])?;
-    conn.execute("DELETE FROM tags WHERE path = ?1", [rel])?;
-    conn.execute("DELETE FROM links WHERE src = ?1", [rel])?;
+    conn.prepare_cached("DELETE FROM fts WHERE rowid = (SELECT rowid FROM notes WHERE path = ?1)")?.execute([rel])?;
+    conn.prepare_cached("DELETE FROM notes WHERE path = ?1")?.execute([rel])?;
+    conn.prepare_cached("DELETE FROM tags WHERE path = ?1")?.execute([rel])?;
+    conn.prepare_cached("DELETE FROM links WHERE src = ?1")?.execute([rel])?;
     Ok(())
 }
 
@@ -131,7 +125,7 @@ pub fn sync(conn: &mut Connection, root: &Path) -> Result<SyncStats, String> {
     }
     let mut files = Vec::new();
     walk(root, root, &mut files);
-    let known: HashMap<String, (i64, i64)> = {
+    let mut known: HashMap<String, (i64, i64)> = {
         let mut stmt = conn.prepare("SELECT path, mtime, size FROM notes").map_err(db_err)?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))))
@@ -140,10 +134,9 @@ pub fn sync(conn: &mut Connection, root: &Path) -> Result<SyncStats, String> {
     };
     let tx = conn.transaction().map_err(db_err)?;
     let mut stats = SyncStats { total: files.len(), ..Default::default() };
-    let mut present = HashSet::new();
-    for (rel, path) in &files {
-        present.insert(rel.clone());
-        let Ok(meta) = fs::metadata(path) else { continue };
+    for (rel, path, meta) in files {
+        let previous = known.remove(&rel);
+        let Some(meta) = meta else { continue };
         let mtime = meta
             .modified()
             .ok()
@@ -151,15 +144,18 @@ pub fn sync(conn: &mut Connection, root: &Path) -> Result<SyncStats, String> {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let size = meta.len() as i64;
-        if known.get(rel) == Some(&(mtime, size)) {
+        if previous == Some((mtime, size)) {
             continue;
         }
         // 无法按 UTF-8 读取的文件跳过，不中断整个同步
         let Ok(content) = fs::read_to_string(path) else { continue };
-        index_one(&tx, rel, &content, mtime, size).map_err(db_err)?;
+        if previous.is_some() {
+            remove_one(&tx, &rel).map_err(db_err)?;
+        }
+        index_one(&tx, &rel, &content, mtime, size).map_err(db_err)?;
         stats.indexed += 1;
     }
-    for rel in known.keys().filter(|k| !present.contains(*k)) {
+    for rel in known.keys() {
         remove_one(&tx, rel).map_err(db_err)?;
         stats.removed += 1;
     }
@@ -181,6 +177,12 @@ pub struct SearchHit {
     pub snippet: Vec<Segment>,
 }
 
+// 文件夹名和标签是字面量，下划线和百分号不能当成 SQL 通配符。
+fn descendants(value: &str) -> String {
+    let escaped = value.replace('!', "!!").replace('%', "!%").replace('_', "!_");
+    format!("{escaped}/%")
+}
+
 pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
     let q = parse_query(query);
     if q.fts.is_none() && q.tags.is_empty() && q.folders.is_empty() {
@@ -197,13 +199,15 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Search
     for tag in &q.tags {
         args.push(tag.clone());
         let i = args.len();
+        args.push(descendants(tag));
+        let j = args.len();
         conds.push(format!(
-            "n.path IN (SELECT path FROM tags WHERE tag = ?{i} COLLATE NOCASE OR tag LIKE ?{i} || '/%' COLLATE NOCASE)"
+            "n.path IN (SELECT path FROM tags WHERE tag = ?{i} COLLATE NOCASE OR tag LIKE ?{j} ESCAPE '!')"
         ));
     }
     for dir in &q.folders {
-        args.push(dir.clone());
-        conds.push(format!("n.path LIKE ?{} || '/%'", args.len()));
+        args.push(descendants(dir));
+        conds.push(format!("n.path LIKE ?{} ESCAPE '!'", args.len()));
     }
     sql.push_str(" WHERE ");
     sql.push_str(&conds.join(" AND "));
@@ -251,10 +255,10 @@ pub fn tag_notes(conn: &Connection, tag: &str) -> Result<Vec<NoteRef>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT DISTINCT n.path, n.title FROM tags t JOIN notes n ON n.path = t.path
-             WHERE t.tag = ?1 COLLATE NOCASE OR t.tag LIKE ?1 || '/%' COLLATE NOCASE ORDER BY n.title",
+             WHERE t.tag = ?1 COLLATE NOCASE OR t.tag LIKE ?2 ESCAPE '!' ORDER BY n.title",
         )
         .map_err(db_err)?;
-    let rows = stmt.query_map([tag], |r| Ok(NoteRef { path: r.get(0)?, title: r.get(1)? })).map_err(db_err)?;
+    let rows = stmt.query_map(params![tag, descendants(tag)], |r| Ok(NoteRef { path: r.get(0)?, title: r.get(1)? })).map_err(db_err)?;
     rows.collect::<rusqlite::Result<_>>().map_err(db_err)
 }
 
@@ -272,8 +276,6 @@ pub struct Backlink {
 }
 
 pub fn backlinks(conn: &Connection, path: &str) -> Result<Vec<Backlink>, String> {
-    let all = all_paths(conn)?;
-    let links = LinkIndex::new(&all);
     let base = link_base(path);
     let mut stmt = conn
         .prepare("SELECT l.src, n.title, l.target, l.line FROM links l JOIN notes n ON n.path = l.src WHERE l.base = ?1")
@@ -281,13 +283,28 @@ pub fn backlinks(conn: &Connection, path: &str) -> Result<Vec<Backlink>, String>
     let rows = stmt
         .query_map([&base], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
         .map_err(db_err)?;
+    let candidates = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)?;
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 只有同名文档参与歧义判定，无需为整个笔记库构建路径映射。
+    let mut paths = conn.prepare("SELECT path FROM notes").map_err(db_err)?;
+    let mut all = Vec::new();
+    let mut cursor = paths.query([]).map_err(db_err)?;
+    while let Some(row) = cursor.next().map_err(db_err)? {
+        let name = row.get_ref(0).map_err(db_err)?.as_str().map_err(|e| e.to_string())?;
+        if link_base(name) == base {
+            all.push(name.to_owned());
+        }
+    }
+    let links = LinkIndex::new(&all);
+    let mut seen = HashSet::new();
     let mut out: Vec<Backlink> = Vec::new();
-    for row in rows {
-        let (src, title, target, line) = row.map_err(db_err)?;
+    for (src, title, target, line) in candidates {
         if src == path || links.resolve(&target, &src).map(String::as_str) != Some(path) {
             continue;
         }
-        if !out.iter().any(|b| b.path == src && b.line == line) {
+        if seen.insert((src.clone(), line.clone())) {
             out.push(Backlink { path: src, title, line });
         }
     }
@@ -435,6 +452,20 @@ mod tests {
         assert_eq!(search(&conn, "周报 path:个人", 20).unwrap().len(), 1);
         let hit = &search(&conn, "坚果云", 20).unwrap()[0];
         assert!(hit.snippet.iter().any(|s| s.hit && s.text == "坚果云"));
+    }
+
+    #[test]
+    fn literal_folder_and_tag_filters() {
+        let (tmp, mut conn) = setup();
+        touch(tmp.path(), "a_!%/one.md", "#a_b/sub");
+        touch(tmp.path(), "aX!more/two.md", "#axb/sub");
+        sync(&mut conn, tmp.path()).unwrap();
+        for filter in ["path:a_!%", "#a_b", "#A_B path:a_!%"] {
+            let hits = search(&conn, filter, 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].title, "one");
+        }
+        assert_eq!(tag_notes(&conn, "a_b").unwrap().len(), 1);
     }
 
     #[test]

@@ -139,6 +139,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+let disposed = false;
 onMounted(async () => {
   window.addEventListener("keydown", onKey, true);
   try {
@@ -150,18 +151,21 @@ onMounted(async () => {
     notice.report("打开书架失败", e);
   }
   try {
+    if (disposed) return;
     unlisten = await getCurrentWebview().onDragDropEvent((event) => {
       if (!ui.shelfOpen || event.payload.type !== "drop") return;
       const pos = event.payload.position;
       if (!inShelf(pos.x, pos.y)) return;
       void importDropped(event.payload.paths);
     });
+    if (disposed) unlisten();
   } catch (e) {
     notice.report("不能接收拖入的文件", e);
   }
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.removeEventListener("keydown", onKey, true);
   unlisten?.();
 });
@@ -228,7 +232,8 @@ onBeforeUnmount(() => {
           <span class="shelf-name">{{ bookStem(book.name) }}</span>
           <span class="shelf-meta">{{ sizeLabel(book.size) }} · {{ reading.downloads[book.rel] ? `下载中 ${reading.downloads[book.rel].percent}%` : (book.localId ? reading.progressText(book.localId) : "未下载") }}</span>
         </button>
-        <p v-if="!filteredCloud.length && !reading.cloudError" class="shelf-empty">{{ reading.cloud.length ? "没有找到匹配的书籍" : "云端目录里没有书。" }}</p>
+        <p v-if="reading.cloudLoading && !reading.cloudLoaded" class="shelf-empty">正在读取云端书架…</p>
+        <p v-else-if="!filteredCloud.length && !reading.cloudError" class="shelf-empty">{{ reading.cloud.length ? "没有找到匹配的书籍" : "云端目录里没有书。" }}</p>
       </div>
     </div>
 

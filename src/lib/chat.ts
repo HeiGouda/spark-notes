@@ -113,6 +113,17 @@ export interface ContextPlan {
 
 const noImages = () => undefined;
 
+// 历史消息通常不会变化。流式输出时只重新估算发生变化的正文。
+const costs = new WeakMap<ChatMsg, { content: string; tokens: number }>();
+function historyCost(message: ChatMsg) {
+  if (message.attachments?.length) return messageTokens(toApiMessage(message, noImages));
+  const cached = costs.get(message);
+  if (cached?.content === message.content) return cached.tokens;
+  const tokens = messageTokens({ role: message.role, content: message.content });
+  costs.set(message, { content: message.content, tokens });
+  return tokens;
+}
+
 /**
  * 从最近往前挑历史消息，总量不超过 budget（需求文档 5.17）。
  * 每个会话只带本会话的消息；next 为即将发送的用户消息（重新生成时为 null）。
@@ -124,7 +135,7 @@ export function planContext(history: ChatMsg[], next: ChatMsg | null, budget: nu
   let tokens = fixed;
   let start = usable.length;
   while (start > 0) {
-    const cost = messageTokens(toApiMessage(usable[start - 1], noImages));
+    const cost = historyCost(usable[start - 1]);
     if (tokens + cost > budget) break;
     tokens += cost;
     start--;

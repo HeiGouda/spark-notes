@@ -1,11 +1,10 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { Channel } from "@tauri-apps/api/core";
+import { streamText } from "../lib/aiStream";
 import { load, type Store } from "@tauri-apps/plugin-store";
-import { api, type AiEvent, type ChatMessage, type ChatSummary } from "../lib/api";
+import { api, type ChatMessage, type ChatSummary } from "../lib/api";
 import { presetOf } from "../lib/ai";
 import { resolveContext, type AiModelEntry, type ModelContext } from "../lib/aiModels";
-import { AiCancelled } from "../stores/ai";
 
 let store: Store | null = null;
 
@@ -40,8 +39,6 @@ function modelEntry(raw: unknown): AiModelEntry | null {
     providerContext: tokens(m.providerContext),
   };
 }
-
-let seq = 0;
 
 export interface AiRun {
   done: Promise<string>;
@@ -109,33 +106,11 @@ export const useMobileAi = defineStore("mobileAi", () => {
   /** 流式请求；onText 收到目前为止的全文。不指定模型时用默认模型 */
   function run(messages: ChatMessage[], onText: (full: string) => void, model: AiModelEntry | null = defaultModel.value): AiRun {
     if (!model) return { done: Promise.reject(new Error("还没有添加 AI 模型，请在 我的 → AI 模型 里添加")), cancel: () => {} };
-    const id = `ai-${Date.now()}-${++seq}`;
-    let cancelled = false;
-    let text = "";
-    const channel = new Channel<AiEvent>();
-    channel.onmessage = (e) => {
-      if (cancelled || e.kind !== "delta") return;
-      text += e.text;
-      onText(text);
-    };
-    const done = api.aiChat(id, model.baseUrl, model.name, messages, channel).then(
-      () => {
-        if (cancelled) throw new AiCancelled();
-        return text;
-      },
-      (e: unknown) => {
-        if (cancelled) throw new AiCancelled();
-        throw e instanceof Error ? e : new Error(String(e));
-      },
+    return streamText(
+      (id, channel) => api.aiChat(id, model.baseUrl, model.name, messages, channel),
+      onText,
+      e => console.warn("取消 AI 请求失败", e),
     );
-    return {
-      done,
-      cancel: () => {
-        if (cancelled) return;
-        cancelled = true;
-        api.aiCancel(id).catch((e) => console.warn("取消 AI 请求失败", e));
-      },
-    };
   }
 
   return { models, defaultModel, configured, chats, init, find, contextOf, upsert, remove, setDefault, loadChats, run };

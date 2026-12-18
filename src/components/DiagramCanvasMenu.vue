@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { MIND_LINK_BLACK, PALETTE, resolveColor, SCHEMES, swatches } from "../diagram/colors";
 import type { CanvasStyle, EdgeRoute, MindLine, MindStructure, Spacing } from "../diagram/spark";
-import type { FlowEdgeStyle } from "../diagram/flowchart";
+import type { FlowDir, FlowEdgeStyle } from "../diagram/flowchart";
 
 /** 工具栏右侧的“画布”下拉（需求文档 5.18）：整张图的结构、外观、线条、配色、间距，流程图另有新连线的样式 */
 const props = defineProps<{
@@ -12,18 +12,21 @@ const props = defineProps<{
   dark: boolean;
   readonly?: boolean;
   /** 流程图新连线的线型和走线 */
+  canArrange?: boolean;
   edgeStyle?: FlowEdgeStyle;
   edgeRoute?: EdgeRoute;
 }>();
 
 const emit = defineEmits<{
   canvas: [patch: Partial<CanvasStyle>];
+  arrange: [dir: FlowDir];
   edgeStyle: [style: FlowEdgeStyle];
   route: [route: EdgeRoute];
   /** 操作完成，把焦点还给图 */
   done: [];
 }>();
 
+const directions: Record<FlowDir, string> = { TD: "向下", LR: "向右", BT: "向上", RL: "向左" };
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 
@@ -152,7 +155,14 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true)
         </button>
       </div>
 
-      <div class="dp-label">主题间距<span v-if="kind === 'flow'" class="dp-note">（AI 整理时用）</span></div>
+      <template v-if="kind === 'flow' && !readonly">
+        <div class="dp-label">本地自动整理<span class="dp-note">重排节点并重置走线，可撤销</span></div>
+        <div class="dp-seg">
+          <button v-for="(label, dir) in directions" :key="dir" type="button" :disabled="!canArrange"
+            @mousedown.prevent @click="open = false; emit('arrange', dir)">{{ label }}</button>
+        </div>
+      </template>
+      <div class="dp-label">主题间距<span v-if="kind === 'flow'" class="dp-note">（整理时用）</span></div>
       <div class="dp-seg">
         <button v-for="s in SPACE" :key="s.id" type="button" :class="{ on: spacing === s.id }" :disabled="readonly" @mousedown.prevent @click="set({ spacing: s.id === 'standard' ? undefined : s.id })">{{ s.label }}</button>
       </div>

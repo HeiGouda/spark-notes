@@ -44,6 +44,7 @@ export const useChatStore = defineStore("chat", () => {
   const draft = ref("");
   const pending = ref<PendingAttachment[]>([]);
   const loadError = ref("");
+  let navigation = 0;
   /** 正在生成回复的会话。切换会话不取消请求，每个会话各自一份 */
   const runs = new Map<string, AiRun>();
   const runningIds = ref(new Set<string>());
@@ -61,7 +62,10 @@ export const useChatStore = defineStore("chat", () => {
   const imageKey = (id: string, file: string) => `${id}/${file}`;
   /** 图片是整张的 data URL，切换会话时丢掉其他会话的，再切回来时重新读取 */
   function keepImagesOf(id: string) {
-    for (const key of [...images.keys()]) if (!key.startsWith(`${id}/`)) images.delete(key);
+    for (const key of images.keys()) {
+      const owner = key.split("/")[0];
+      if (owner !== id && !runs.has(owner)) images.delete(key);
+    }
   }
   function setRun(id: string, handle: AiRun | null) {
     if (handle) runs.set(id, handle);
@@ -116,8 +120,10 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   async function newChat() {
+    const request = ++navigation;
     if (current.value && !saved.value && !current.value.messages.length) return;
     await discardUnsaved();
+    if (request !== navigation) return;
     current.value = emptyConversation(settings.defaultModel?.id ?? "");
     keepImagesOf(current.value.id);
     saved.value = false;
@@ -126,8 +132,10 @@ export const useChatStore = defineStore("chat", () => {
   }
 
   async function open(id: string) {
+    const request = ++navigation;
     if (current.value?.id === id) return;
     await discardUnsaved();
+    if (request !== navigation) return;
     const generating = live.get(id);
     if (generating) {
       current.value = generating;
@@ -139,31 +147,37 @@ export const useChatStore = defineStore("chat", () => {
       return;
     }
     try {
-      current.value = parseConversation(await api.chatRead(id), settings.defaultModel?.id ?? "");
+      const json = await api.chatRead(id);
+      if (request !== navigation) return;
+      current.value = parseConversation(json, settings.defaultModel?.id ?? "");
       keepImagesOf(current.value.id);
       saved.value = true;
       draft.value = "";
       pending.value = [];
       void loadImages(current.value);
     } catch (e) {
-      notice().report("打开会话失败", e);
+      if (request === navigation) notice().report("打开会话失败", e);
     }
   }
 
   /** 打开 AI 对话时：有会话就打开最近的一个，否则新建 */
   async function ensureOpen() {
     if (current.value) return;
+    const request = navigation;
     await loadList();
+    if (request !== navigation) return;
     if (list.value.length) await open(list.value[0].id);
     else await newChat();
   }
 
-  async function loadImages(c: Conversation) {
-    for (const m of c.messages) {
+  async function loadImages(c: Conversation, messages = c.messages) {
+    for (const m of messages) {
+      if (current.value !== c && !runs.has(c.id)) return;
       for (const a of m.attachments ?? []) {
         if (a.kind !== "image" || !a.file || images.has(imageKey(c.id, a.file))) continue;
         try {
-          images.set(imageKey(c.id, a.file), await api.chatImageData(c.id, a.file));
+          const src = await api.chatImageData(c.id, a.file);
+          if (current.value === c || runs.has(c.id)) images.set(imageKey(c.id, a.file), src);
         } catch (e) {
           notice().report(`读取图片失败 ${a.name}`, e);
         }
@@ -208,8 +222,17 @@ export const useChatStore = defineStore("chat", () => {
     if (!c) return;
     if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`图片太大：${name}（上限 ${formatSize(MAX_IMAGE_BYTES)}）`);
     const file = await api.chatSaveImage(c.id, name, bytes);
-    images.set(imageKey(c.id, file), await api.chatImageData(c.id, file));
-    addPending({ kind: "image", name, file, size: bytes.length });
+    await attachImage(c, name, file, bytes.length);
+  }
+
+  async function attachImage(c: Conversation, name: string, file: string, size?: number) {
+    const src = await api.chatImageData(c.id, file);
+    if (current.value !== c) {
+      await api.chatDeleteImage(c.id, file);
+      return;
+    }
+    images.set(imageKey(c.id, file), src);
+    addPending({ kind: "image", name, file, size });
   }
 
   function addText(name: string, text: string, size: number) {
@@ -219,12 +242,22 @@ export const useChatStore = defineStore("chat", () => {
 
   /** 粘贴或拖入的文件 */
   async function addFiles(files: File[]) {
+    const c = current.value;
     for (const f of files) {
+      if (!c || current.value !== c) return;
       const name = f.name || "粘贴的图片.png";
       try {
-        if (f.type.startsWith("image/") || isImageName(name)) await addImageBytes(isImageName(name) ? name : `${name}.png`, new Uint8Array(await f.arrayBuffer()));
-        else if (isTextName(name) || f.type.startsWith("text/")) addText(name, await f.text(), f.size);
-        else throw new Error(`不支持的文件：${name}（支持图片与文本类文件）`);
+        if (f.type.startsWith("image/") || isImageName(name)) {
+          if (f.size > MAX_IMAGE_BYTES) throw new Error(`图片太大：${name}（上限 ${formatSize(MAX_IMAGE_BYTES)}）`);
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          if (current.value !== c) return;
+          await addImageBytes(isImageName(name) ? name : `${name}.png`, bytes);
+        } else if (isTextName(name) || f.type.startsWith("text/")) {
+          if (f.size > MAX_TEXT_FILE_BYTES) throw new Error(`文件太大：${name}（上限 ${formatSize(MAX_TEXT_FILE_BYTES)}）`);
+          const text = await f.text();
+          if (current.value !== c) return;
+          addText(name, text, f.size);
+        } else throw new Error(`不支持的文件：${name}（支持图片与文本类文件）`);
       } catch (e) {
         notice().report("添加附件失败", e);
       }
@@ -236,14 +269,15 @@ export const useChatStore = defineStore("chat", () => {
     const c = current.value;
     if (!c) return;
     for (const p of paths) {
+      if (current.value !== c) return;
       const name = baseName(p);
       try {
         if (isImageName(name)) {
           const file = await api.chatImportImage(c.id, p);
-          images.set(imageKey(c.id, file), await api.chatImageData(c.id, file));
-          addPending({ kind: "image", name, file });
+          await attachImage(c, name, file);
         } else {
           const text = await api.readTextFile(p);
+          if (current.value !== c) return;
           addText(name, text, new TextEncoder().encode(text).length);
         }
       } catch (e) {
@@ -255,9 +289,11 @@ export const useChatStore = defineStore("chat", () => {
   /** 引用笔记：立即读出正文，计入上下文用量 */
   async function addNote(path: string) {
     const root = useVaultStore().root;
-    if (!root || pending.value.some((a) => a.kind === "note" && a.path === path)) return;
+    const c = current.value;
+    if (!c || !root || pending.value.some((a) => a.kind === "note" && a.path === path)) return;
     try {
       const file = await api.readNote(root, path);
+      if (current.value !== c || useVaultStore().root !== root || pending.value.some(a => a.kind === "note" && a.path === path)) return;
       addPending({ kind: "note", name: baseName(path).replace(/\.md$/i, ""), path, text: splitFrontMatter(file.content).body });
     } catch (e) {
       notice().report("引用笔记失败", e);
@@ -293,30 +329,35 @@ export const useChatStore = defineStore("chat", () => {
     }
     if (!c.messages.length) c.title = autoTitle(next.content || next.attachments?.[0]?.name || "");
     c.messages.push(next);
-    live.set(c.id, c);
     draft.value = "";
     pending.value = [];
+    await answer(c, true);
+  }
+
+  /** 保存问题和读取附件期间也属于本次发送，可取消，不允许重复发送。 */
+  async function answer(c: Conversation, saveFirst = false) {
+    const last = c.messages[c.messages.length - 1];
+    if (!last || last.role !== "user") return;
+    const using = modelOf(c);
+    const p = planContext(c.messages.slice(0, -1), last, sendBudget(settings.contextOf(using).tokens));
+    const sent = [...p.included, last];
+    live.set(c.id, c);
+    let cancelled = false;
+    const preparing = { done: Promise.resolve(""), cancel: () => { cancelled = true; } };
+    setRun(c.id, preparing);
     try {
-      await writeConversation(c);
+      if (saveFirst) await writeConversation(c);
     } catch (e) {
       notice().report("保存会话失败", e);
     }
-    await answer(c);
-  }
-
-  /** 按这个会话的消息请求回复；切换到别的会话后，回复仍然写回这个会话 */
-  async function answer(c: Conversation) {
-    live.set(c.id, c);
-    const last = c.messages[c.messages.length - 1];
-    if (!last || last.role !== "user") {
+    if (!cancelled) await loadImages(c, sent);
+    if (cancelled) {
+      dropped.delete(c.id);
       if (!runs.has(c.id)) live.delete(c.id);
+      if (current.value !== c) keepImagesOf(current.value?.id ?? "");
       return;
     }
-    const p = planContext(c.messages.slice(0, -1), last, budget.value);
-    const sent = [...p.included, last];
-    await loadImages(c);
     const messages = [{ role: "system" as const, content: CHAT_SYSTEM }, ...sent.map((m) => toApiMessage(m, (f) => images.get(imageKey(c.id, f))))];
-    const using = modelOf(c);
     const reply: ChatMsg = { id: newId(), role: "assistant", content: "", model: using ? modelLabel(using) : "", createdAt: Date.now() };
     c.messages.push(reply);
     const target = c.messages[c.messages.length - 1];
@@ -330,11 +371,12 @@ export const useChatStore = defineStore("chat", () => {
       if (!(e instanceof AiCancelled)) {
         const reason = e instanceof Error ? e.message : String(e);
         target.error = sent.some(hasImages) ? `${reason}。${IMAGE_HINT}` : reason;
-      } else if (!target.content) {
+      } else if (!target.content && c.messages.includes(target)) {
         c.messages.splice(c.messages.indexOf(target), 1);
       }
     } finally {
       if (runs.get(c.id) === handle) setRun(c.id, null);
+      if (current.value !== c) keepImagesOf(current.value?.id ?? "");
       if (dropped.delete(c.id)) {
         live.delete(c.id);
       } else {
@@ -354,8 +396,8 @@ export const useChatStore = defineStore("chat", () => {
     if (!id) return;
     const handle = runs.get(id);
     if (!handle) return;
-    setRun(id, null);
     handle.cancel();
+    setRun(id, null);
   }
 
   /** 重新生成最后一条回复 */
@@ -384,8 +426,8 @@ export const useChatStore = defineStore("chat", () => {
   async function remove(id: string) {
     try {
       const handle = runs.get(id);
+      if (live.has(id)) dropped.add(id);
       if (handle) {
-        dropped.add(id);
         setRun(id, null);
         live.delete(id);
         handle.cancel();

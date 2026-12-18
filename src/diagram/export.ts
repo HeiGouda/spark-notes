@@ -112,16 +112,22 @@ function rasterMindImage(img: HTMLImageElement, w: number, h: number): string {
   return url;
 }
 
-/** 按 2 倍分辨率画成 PNG，保证在高分屏和打印时清晰 */
+/** 优先使用双倍分辨率，限制单边和总像素，避免超大画布分配失败。 */
+export function pngSize(width: number, height: number, scale = 2) {
+  const ratio = Math.min(scale, 32767 / Math.max(width, height), Math.sqrt(32_000_000 / (width * height)));
+  return { width: Math.max(1, Math.floor(width * ratio)), height: Math.max(1, Math.floor(height * ratio)) };
+}
+
 export async function svgToPng(svg: ExportedSvg, scale = 2): Promise<Blob> {
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.text)}`;
   await img.decode();
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(svg.width * scale);
-  canvas.height = Math.round(svg.height * scale);
+  const size = pngSize(svg.width, svg.height, scale);
+  canvas.width = size.width;
+  canvas.height = size.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建画布");
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("生成图片失败"))), "image/png"));
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("生成图片失败，请尝试导出 SVG"))), "image/png"));
 }

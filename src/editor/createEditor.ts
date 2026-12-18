@@ -176,6 +176,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   };
   const fixedKeys = keydownHandler(bindings);
   const onKeyDown = (view: EditorView, event: KeyboardEvent): boolean => {
+    if (event.isComposing) return false;
     if (fixedKeys(view, event)) return true;
     if (!opts.onKey || !editor) return false;
     try {
