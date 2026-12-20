@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
+import { isReadOnly } from "./lib/doctype";
 import { api, dirOf } from "./lib/api";
 import { useNoticeStore } from "./stores/notice";
 import { insertAttachments, type SavedAttachment } from "./editor/attachments";
@@ -159,7 +160,7 @@ export function registerAppCommands(): void {
 
   /** 查找栏：笔记和图共用（需求文档 5.1、5.18） */
   const diagramShown = () => (tabs.active?.kind === "mind" || tabs.active?.kind === "flow") && !!diagramStore.handle;
-  const canFind = () => !reading.showingBook && tabs.active?.kind !== "image" && (diagramShown() ? true : hasEditor());
+  const canFind = () => !reading.showingBook && !isReadOnly(tabs.active?.kind) && (diagramShown() ? true : hasEditor());
   function openFind(replace: boolean) {
     if (diagramShown()) ui.openFind(replace, diagramStore.handle!.find.selectedText());
     else if (editor.editor) ui.openFind(replace, selectionText(editor.editor));
@@ -180,7 +181,7 @@ export function registerAppCommands(): void {
     { id: "file.newBook", title: "新建表格簿", category: "文件", defaultShortcut: null, run: () => vault.newBook(), enabled: hasVault },
     { id: "file.newFolder", title: "新建文件夹", category: "文件", defaultShortcut: "Ctrl+Shift+N", run: () => vault.newFolder(), enabled: hasVault },
     { id: "file.openVault", title: "打开笔记库", category: "文件", defaultShortcut: null, run: () => vault.pickAndOpen() },
-    { id: "file.save", title: "立即保存", category: "文件", defaultShortcut: "Ctrl+S", run: () => tabs.saveActive() },
+    { id: "file.save", title: "立即保存", category: "文件", defaultShortcut: "Ctrl+S", run: () => tabs.saveActive(), enabled: () => !isReadOnly(tabs.active?.kind) },
     { id: "file.switchVault", title: "切换笔记库", category: "文件", defaultShortcut: null, run: () => (ui.vaultOpen = true) },
     {
       id: "file.exportVault",
@@ -214,7 +215,7 @@ export function registerAppCommands(): void {
         await vault.openVault(dest);
       },
     },
-    { id: "file.history", title: "历史版本", category: "文件", defaultShortcut: null, run: () => (ui.historyOpen = true), enabled: () => !!tabs.active && tabs.active.kind !== "image" },
+    { id: "file.history", title: "历史版本", category: "文件", defaultShortcut: null, run: () => (ui.historyOpen = true), enabled: () => !!tabs.active && !isReadOnly(tabs.active.kind) },
     { id: "file.trash", title: "回收站", category: "文件", defaultShortcut: null, run: () => (ui.trashOpen = true), enabled: hasVault },
     { id: "app.settings", title: "设置", category: "通用", defaultShortcut: "Ctrl+,", run: () => { ui.settingsSection = "general"; ui.settingsOpen = true; } },
     { id: "file.quit", title: "退出", category: "文件", defaultShortcut: null, run: () => getCurrentWindow().close() },

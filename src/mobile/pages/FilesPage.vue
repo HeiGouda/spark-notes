@@ -265,7 +265,7 @@ function onTouchCancel() {
           <button class="recent-card" @click="openDoc(latest.node.path)">
             <img v-if="recentCover && !coverFailed" :src="recentCover" alt="" decoding="async" @error="coverFailed = true" />
             <img v-else src="../erhai.png" class="scenery" alt="" />
-            <b>{{ latest.node.name }}</b>
+            <b :class="nameClass(latest.node)">{{ latest.node.name }}</b>
             <small><span>{{ folderLabel(latest.node.path) }}</span> · {{ timeLabel(latest.openedAt) }}</small>
           </button>
         </template>

@@ -8,7 +8,7 @@ import { useTabsStore } from "../stores/tabs";
 import { useNoticeStore } from "../stores/notice";
 import { useReadingStore } from "../stores/reading";
 import { useDiagramStore } from "../stores/diagram";
-import { DOC_LABEL } from "../lib/doctype";
+import { DOC_LABEL, isReadOnly } from "../lib/doctype";
 import { imageStatus } from "../lib/imageFile";
 import { READER_THEMES, readerChromeVars } from "../mobile/reader/style";
 
@@ -47,7 +47,12 @@ const saveText = computed(() => {
         <span class="sb">{{ reading.readStatus.percent }}</span>
       </template>
     </template>
+    <template v-else-if="tabs.active?.kind === 'html'">
+      <span class="sb" title="本地 HTML 预览，网页脚本默认关闭">HTML · 本地预览</span>
+      <button class="sb sb-btn" title="重新读取 HTML 文件" @click="tabs.reload(tabs.active.path)">刷新</button>
+    </template>
     <template v-else-if="tabs.active?.kind === 'image'">
+      <span v-if="tabs.active.path.toLowerCase().endsWith('.svg')" class="sb">SVG</span>
       <span v-if="imageStatus && imageStatus.path === tabs.active.path" class="sb">{{ imageStatus.w }} × {{ imageStatus.h }}</span>
       <span v-if="imageStatus && imageStatus.path === tabs.active.path" class="sb">{{ Math.round(imageStatus.scale * 100) }}%</span>
     </template>
@@ -63,7 +68,7 @@ const saveText = computed(() => {
     <span class="sb-flex" />
     <span v-if="notice.error" class="sb err" :title="notice.error" @click="notice.clear()">{{ notice.error }}</span>
     <span v-else-if="notice.info" class="sb info" :title="notice.info" @click="notice.clear()">{{ notice.info }}</span>
-    <template v-if="tabs.active && !reading.showingBook">
+    <template v-if="tabs.active && !isReadOnly(tabs.active.kind) && !reading.showingBook">
       <span class="sb" :class="{ err: tabs.active.status === 'error' }">
         <Icon v-if="tabs.active.status === 'saved'" class="ok" name="tick" sm />{{ saveText }}
       </span>

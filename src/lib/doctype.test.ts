@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docKind, docName, fileIcon, fileNameClass, imageDisplayName, imageParts, incomingImageName, isDiagram, isImagePath, splitDoc } from "./doctype";
+import { docKind, docName, fileIcon, fileNameClass, isHtmlPath, previewParts, openIcon, imageDisplayName, imageParts, incomingImageName, isDiagram, isImagePath, splitDoc } from "./doctype";
 
 describe("doctype", () => {
   it("按扩展名识别三种文件，不区分大小写", () => {
@@ -19,6 +19,19 @@ describe("doctype", () => {
     expect(docName("读书 导图.mind.mmd")).toBe("读书 导图");
     expect(docName("周报.md")).toBe("周报");
     expect(docName("d/img.png")).toBe("img.png");
+  });
+
+  it("HTML 保留扩展名并使用独立预览，不进入图片或文档识别", () => {
+    expect(isHtmlPath("工作/页面.HtML")).toBe(true);
+    expect(isHtmlPath("a.htm")).toBe(true);
+    expect(isHtmlPath("a.html.md")).toBe(false);
+    expect(isHtmlPath("工作/.html")).toBe(false);
+    expect(docKind("a.html")).toBeNull();
+    expect(isImagePath("a.html")).toBe(false);
+    expect(docName("工作/页面.html")).toBe("页面.html");
+    expect(previewParts("工作/页面.HtML")).toEqual({ stem: "页面", ext: ".HtML" });
+    expect(fileIcon("工作/页面.htm")).toBe(openIcon("html"));
+    expect(fileIcon("工作/图.SVG")).toBe(openIcon("image"));
   });
 
   it("图片保留扩展名，不是笔记或图", () => {
@@ -44,8 +57,8 @@ describe("doctype", () => {
     expect(fileIcon("周报.md")).toBe("file");
   });
 
-  it("文件名按类型给颜色类，笔记不加", () => {
-    expect(fileNameClass("周报.md")).toBeUndefined();
+  it("文件名按类型上色，笔记保持正文色", () => {
+    expect(fileNameClass("周报.md")).toBe("name-note");
     expect(fileNameClass("readme.txt")).toBeUndefined();
     expect(fileNameClass("路线.Mind.MMD")).toBe("name-mind");
     expect(fileNameClass("上线.flow.mmd")).toBe("name-flow");
@@ -54,10 +67,15 @@ describe("doctype", () => {
     expect(fileNameClass("a.jpg")).toBe("name-image");
     expect(fileNameClass("a.gif")).toBe("name-image");
     expect(fileNameClass("a.webp")).toBe("name-image");
-    expect(fileNameClass("a.svg")).toBe("name-image");
+    expect(fileNameClass("a.svg")).toBe("name-svg");
+    expect(fileNameClass("图/封面.SvG")).toBe("name-svg");
+    expect(fileNameClass("学习/示例.HTML")).toBe("name-html");
+    expect(fileNameClass("示例.htm")).toBe("name-html");
+    expect(fileNameClass("示例.html.md")).toBe("name-note");
+    expect(fileNameClass("封面.svg.png")).toBe("name-image");
     expect(fileNameClass("工作/周报.book")).toBeUndefined();
     expect(fileNameClass("工作/周报.book", true)).toBe("name-book");
-    expect(fileNameClass("工作/周报.book/表 1.md")).toBeUndefined();
+    expect(fileNameClass("工作/周报.book/表 1.md")).toBe("name-note");
     expect(fileNameClass("工作/周报.book/图.mind.mmd")).toBe("name-mind");
   });
 });

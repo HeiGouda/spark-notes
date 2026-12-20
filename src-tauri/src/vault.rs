@@ -143,7 +143,9 @@ fn scan_dir(root: &Path, dir: &Path) -> Result<Vec<TreeNode>, String> {
                 fingerprint,
                 book: None,
             });
-        } else if file_type.is_file() && doctype::is_image_name(&name) {
+        } else if file_type.is_file()
+            && (doctype::is_image_name(&name) || (cfg!(not(target_os = "android")) && doctype::is_html_name(&name)))
+        {
             // 名称保留扩展名，和笔记排在一起（文件夹仍在前面）
             nodes.push(TreeNode {
                 name,
@@ -275,6 +277,9 @@ mod tests {
         touch(&root.join("工作/a.gif"), "g");
         touch(&root.join("工作/b.webp"), "w");
         touch(&root.join("工作/c.svg"), "<svg/>");
+        touch(&root.join("工作/练习.HTML"), "<h1>学习</h1>");
+        touch(&root.join("工作/例子.htm"), "");
+        touch(&root.join("工作/周报.assets/网页.html"), "");
         touch(&root.join("工作/周报.assets/img.png"), "x");
         touch(&root.join("工作/.secret.png"), "x");
         touch(&root.join("工作/说明.txt"), "t");
@@ -292,10 +297,10 @@ mod tests {
         assert!(names.contains(&"周报"));
         let work = tree.iter().find(|n| n.path == "工作").unwrap();
         let listed: Vec<_> = work.children.iter().map(|n| n.name.as_str()).collect();
-        for name in ["评分.png", "Photo.JPEG", "a.gif", "b.webp", "c.svg", "周报"] {
+        for name in ["评分.png", "Photo.JPEG", "a.gif", "b.webp", "c.svg", "练习.HTML", "例子.htm", "周报"] {
             assert!(listed.contains(&name), "{listed:?} 缺少 {name}");
         }
-        assert!(!listed.iter().any(|n| n.contains("assets") || *n == "说明.txt" || *n == "图.bmp" || *n == ".secret.png"));
+        assert!(!listed.iter().any(|n| n.contains("assets") || *n == "网页.html" || *n == "说明.txt" || *n == "图.bmp" || *n == ".secret.png"));
         assert_eq!(work.children.iter().find(|n| n.name == "评分.png").unwrap().path, "工作/评分.png");
         let book = tree.iter().find(|n| n.book.is_some()).unwrap();
         assert!(book.children.iter().all(|n| !n.path.ends_with(".png")));

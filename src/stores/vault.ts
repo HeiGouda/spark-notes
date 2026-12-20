@@ -4,7 +4,7 @@ import { computed, ref, shallowRef } from "vue";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, baseName, dirOf, isWithin, remapPath, type TreeNode } from "../lib/api";
 import { filterHidden, parseSortConfig, sortTree, type CustomOrder, type SortConfig } from "../lib/treeSort";
-import { DOC_LABEL, docKind, imageParts, incomingImageName, isImagePath, type DocKind } from "../lib/doctype";
+import { DOC_LABEL, docKind, incomingImageName, isHtmlPath, isImagePath, previewParts, type DocKind } from "../lib/doctype";
 import { imagePlaceDir } from "../lib/imageFile";
 import { indexLinks } from "../lib/links";
 import { bookOf, isBookPath, outsideBook } from "../lib/book";
@@ -108,7 +108,7 @@ export const useVaultStore = defineStore("vault", () => {
   /** 文件树显示的内容：排序并去掉隐藏的项 */
   const sortedTree = computed(() => sortTree(filterHidden(tree.value, new Set(hidden.value)), sortKey.value, sortDesc.value, customOrder.value));
 
-  /** 笔记和图的相对路径，用于快速打开 */
+  /** 所有可打开文件的相对路径，用于快速打开 */
   const docPaths = computed(() => {
     const out: string[] = [];
     const walk = (nodes: TreeNode[]) => nodes.forEach((n) => (n.isDir ? walk(n.children) : out.push(n.path)));
@@ -125,7 +125,7 @@ export const useVaultStore = defineStore("vault", () => {
   });
 
   /** 双向链接能指向的所有路径：笔记、图和表格簿 */
-  const linkPaths = computed(() => [...docPaths.value.filter((p) => !isImagePath(p)), ...bookPaths.value]);
+  const linkPaths = computed(() => [...docPaths.value.filter((p) => docKind(p) !== null), ...bookPaths.value]);
   const linkIndex = computed(() => indexLinks(linkPaths.value));
 
   /** 所有笔记的相对路径，用于双向链接补全 */
@@ -423,10 +423,10 @@ export const useVaultStore = defineStore("vault", () => {
 
   const newNote = (dir?: string) => newDoc("note", dir);
 
-  /** 复制进文件夹之后：刷新目录，按手动排序排到末尾，选中最后一张，不打开 */
+  /** 复制进文件夹之后：刷新目录，按手动排序排到末尾，选中最后一个文件，不打开 */
   async function finishAdded(rels: string[]) {
     if (!rels.length) {
-      notice().inform("没有可添加的图片");
+      notice().inform("请选择图片或 HTML 文件");
       return;
     }
     await refresh();
@@ -436,50 +436,50 @@ export const useVaultStore = defineStore("vault", () => {
     selected.value = last;
   }
 
-  async function addImageFiles(dir: string, files: File[]): Promise<void> {
+  async function addPreviewFiles(dir: string, files: File[]): Promise<void> {
     if (!root.value) return;
     if (isBookPath(dir)) {
-      notice().report("无法添加图片", "不能把图片放进表格簿");
+      notice().report("无法添加文件", "不能把图片或 HTML 放进表格簿");
       return;
     }
     const saved: string[] = [];
     let failed = false;
     for (const file of files) {
-      const name = incomingImageName(file);
+      const name = isHtmlPath(file.name) ? file.name : incomingImageName(file);
       if (!name) continue;
       try {
-        const rel = await api.importImage(root.value, dir, name, new Uint8Array(await file.arrayBuffer()));
+        const rel = await api.importPreview(root.value, dir, name, new Uint8Array(await file.arrayBuffer()));
         if (rel) saved.push(rel);
       } catch (e) {
         failed = true;
-        notice().report(`添加图片失败 ${file.name || name}`, e);
+        notice().report(`添加文件失败 ${file.name || name}`, e);
       }
     }
     if (saved.length) await finishAdded(saved);
-    else if (!failed) notice().inform("没有可添加的图片");
+    else if (!failed) notice().inform("请选择图片或 HTML 文件");
   }
 
-  async function addImagePaths(dir: string, paths: string[]): Promise<void> {
+  async function addPreviewPaths(dir: string, paths: string[]): Promise<void> {
     if (!root.value || !paths.length) return;
     if (isBookPath(dir)) {
-      notice().report("无法添加图片", "不能把图片放进表格簿");
+      notice().report("无法添加文件", "不能把图片或 HTML 放进表格簿");
       return;
     }
     try {
-      await finishAdded(await api.importImagePaths(root.value, dir, paths));
+      await finishAdded(await api.importPreviewPaths(root.value, dir, paths));
     } catch (e) {
-      notice().report("添加图片失败", e);
+      notice().report("添加文件失败", e);
     }
   }
 
-  async function pickImages(dir = targetDir()): Promise<void> {
+  async function pickPreviewFiles(dir = targetDir()): Promise<void> {
     const picked = await open({
-      title: "添加图片",
+      title: "添加图片或 HTML",
       multiple: true,
-      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg"] }],
+      filters: [{ name: "图片或 HTML", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "html", "htm"] }],
     });
     if (!picked) return;
-    await addImagePaths(dir, Array.isArray(picked) ? picked : [picked]);
+    await addPreviewPaths(dir, Array.isArray(picked) ? picked : [picked]);
   }
 
   async function newFolder(dir = targetDir()): Promise<void> {
@@ -583,7 +583,7 @@ export const useVaultStore = defineStore("vault", () => {
     const n = node(path);
     if (!n) return null;
     const trimmed = newName.trim();
-    const current = isImagePath(path) ? (imageParts(n.name)?.stem ?? n.name) : n.name;
+    const current = (!n.isDir && previewParts(path)?.stem) || n.name;
     if (!trimmed || trimmed === current) return path;
     return relocate(path, "重命名", (r) => api.rename(r, path, trimmed));
   }
@@ -629,6 +629,8 @@ export const useVaultStore = defineStore("vault", () => {
       ? `表格簿“${n.name}”及其中的所有表`
       : n.isDir
       ? `文件夹“${n.name}”及其中的所有内容`
+      : isHtmlPath(path)
+      ? `HTML 文件“${n.name}”`
       : isImagePath(path)
       ? `图片“${n.name}”`
       : kind === "note" || !kind ? `笔记“${n.name}”及其附件` : `${DOC_LABEL[kind]}“${n.name}”`;
@@ -717,7 +719,7 @@ export const useVaultStore = defineStore("vault", () => {
   return {
     root, tree, sortedTree, expanded, selected, renaming, sortKey, sortDesc, customOrder, favorites, loadError, switching, name,
     openVault, pickAndOpen, refresh, reloadConfig, appendToOrder, node, toggle, expand, collapseAll, reveal, targetDir,
-    newNote, newDoc, newBook, createDocIn, newFolder, pickImages, addImageFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
+    newNote, newDoc, newBook, createDocIn, newFolder, pickPreviewFiles, addPreviewFiles, rename, move, place, trash, setSort, absolutePath, requireForSync,
     folderStyles, folderStyleSavedTick, setFolderStyle, favoriteList, toggleFavorite, reorderFavorite, notePaths, docPaths, bookPaths, linkPaths, linkIndex, hidden, hide, unhide, unhideAll,
   };
 });

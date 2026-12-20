@@ -181,7 +181,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocDown, true)
     <input
       ref="input"
       v-model="query"
-      :placeholder="mode === 'files' ? '按笔记或图的名称搜索' : '输入命令名称'"
+      :placeholder="mode === 'files' ? '按文件名搜索' : '输入命令名称'"
       spellcheck="false"
       @keydown="onKey"
     />

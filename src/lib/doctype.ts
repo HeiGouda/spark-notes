@@ -1,9 +1,14 @@
 import { baseName } from "./api";
 
-/** 笔记库里认识的三种文档，规则与 Rust 侧 doctype.rs 一致。图片不是文档。 */
+/** 笔记库里认识的三种文档，规则与 Rust 侧 doctype.rs 一致。HTML 和图片单独预览。 */
 export type DocKind = "note" | "mind" | "flow";
-/** 标签页类型：文档，或目录里的图片 */
-export type OpenKind = DocKind | "image";
+/** 目录里的 HTML 和图片只保留路径，不创建编辑器。 */
+export type PreviewKind = "html" | "image";
+export type OpenKind = DocKind | PreviewKind;
+
+export function isReadOnly(kind: OpenKind | undefined): kind is PreviewKind {
+  return kind === "image" || kind === "html";
+}
 
 export const DOC_EXT: Record<DocKind, string> = { note: ".md", mind: ".mind.mmd", flow: ".flow.mmd" };
 export const DOC_LABEL: Record<DocKind, string> = { note: "笔记", mind: "思维导图", flow: "流程图" };
@@ -43,19 +48,19 @@ export function docName(path: string): string {
 
 /** 目录图片。与 Rust `image_parts` 一致，大小写不敏感；`.jpeg` 先于 `.jpg` */
 const IMAGE_EXTS = [".jpeg", ".jpg", ".png", ".gif", ".webp", ".svg"];
+const HTML_EXTS = [".html", ".htm"];
 
-/** 文件名是图片时返回主名和含点的原扩展名。路径只看最后一段 */
-export function imageParts(path: string): { stem: string; ext: string } | null {
+/** 只看最后一段，改名时保留含点的原扩展名。 */
+function fileParts(path: string, extensions: string[]) {
   const file = baseName(path);
-  const lower = file.toLowerCase();
-  for (const ext of IMAGE_EXTS) {
-    if (lower.length > ext.length && lower.endsWith(ext)) {
-      const stem = file.slice(0, file.length - ext.length);
-      if (stem) return { stem, ext: file.slice(file.length - ext.length) };
-    }
-  }
-  return null;
+  const dot = file.lastIndexOf(".");
+  if (dot <= 0 || !extensions.includes(file.slice(dot).toLowerCase())) return null;
+  return { stem: file.slice(0, dot), ext: file.slice(dot) };
 }
+
+export const imageParts = (path: string) => fileParts(path, IMAGE_EXTS);
+export const isHtmlPath = (path: string) => fileParts(path, HTML_EXTS) !== null;
+export const previewParts = (path: string) => fileParts(path, HTML_EXTS) ?? imageParts(path);
 
 export function isImagePath(path: string): boolean {
   return imageParts(path) != null;
@@ -96,19 +101,21 @@ export function incomingImageName(file: { name?: string; type?: string }): strin
 }
 
 export function fileIcon(path: string): string {
+  if (isHtmlPath(path)) return "code";
   if (isImagePath(path)) return "image";
   const kind = docKind(path);
   return kind ? DOC_ICON[kind] : "file";
 }
 
-/** 文件名颜色。笔记、文件夹和不认识的文件没有专属色。`book` 表示这一项本身是表格簿。 */
-export type FileNameTone = "mind" | "flow" | "image" | "book";
+/** 文件名颜色。普通文件夹和不认识的文件没有专属色。`book` 表示这一项本身是表格簿。 */
+export type FileNameTone = OpenKind | "book" | "svg";
 
 export function fileNameTone(path: string, book = false): FileNameTone | null {
   if (book) return "book";
-  if (isImagePath(path)) return "image";
-  const kind = docKind(path);
-  return kind === "mind" || kind === "flow" ? kind : null;
+  if (isHtmlPath(path)) return "html";
+  const image = imageParts(path);
+  if (image) return image.ext.toLowerCase() === ".svg" ? "svg" : "image";
+  return docKind(path);
 }
 
 /** 文件名颜色类。没有专属色时不返回，调用处保持正文色。 */
@@ -118,5 +125,5 @@ export function fileNameClass(path: string, book = false): string | undefined {
 }
 
 export function openIcon(kind: OpenKind): string {
-  return kind === "image" ? "image" : DOC_ICON[kind];
+  return kind === "html" ? "code" : kind === "image" ? "image" : DOC_ICON[kind];
 }

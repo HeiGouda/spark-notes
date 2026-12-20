@@ -12,7 +12,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useTabsStore, type Tab } from "../stores/tabs";
 import { useBookStore } from "../stores/book";
 import { bookName } from "../lib/book";
-import { openIcon } from "../lib/doctype";
+import { fileNameClass, openIcon } from "../lib/doctype";
 import { useNoticeStore } from "../stores/notice";
 import { NEED_VAULT_FOR_SYNC, useVaultStore } from "../stores/vault";
 import { useGitStore } from "../stores/git";
@@ -363,7 +363,7 @@ function onEsc(e: KeyboardEvent) {
       >
         <Icon v-if="item.book" class="tab-kind" name="book" sm />
         <Icon v-else class="tab-kind" :name="openIcon(item.tab.kind)" sm />
-        <span class="name">{{ item.name }}</span>
+        <span class="name" :class="fileNameClass(item.group, item.book)">{{ item.name }}</span>
         <span class="x" :title="tipFor('关闭', 'tab.close')" @click.stop="tabs.closeGroup(item.tab.path)"><Icon name="close" sm /></span>
       </button>
     </div>
@@ -372,7 +372,7 @@ function onEsc(e: KeyboardEvent) {
       <div v-if="tabListOpen" class="menu tab-picker-list" role="menu" @click="tabListOpen = false">
         <button v-if="ui.chatOpen" class="menu-item" role="menuitem" @click="run('ai.chat')">AI 对话</button>
         <button v-for="entry in items" :key="entry.key" class="menu-item" role="menuitem" :title="entry.name" @click="activateItem(entry)">
-          <span class="mark"><Icon v-if="isActiveItem(entry)" name="check" sm /></span><span class="label">{{ entry.name }}</span>
+          <span class="mark"><Icon v-if="isActiveItem(entry)" name="check" sm /></span><span class="label" :class="fileNameClass(entry.group, entry.book)">{{ entry.name }}</span>
         </button>
       </div>
     </div>

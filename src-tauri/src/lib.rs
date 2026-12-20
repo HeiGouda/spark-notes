@@ -474,20 +474,20 @@ fn attachment_save(request: Request<'_>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn image_import(request: Request<'_>) -> Result<Option<String>, String> {
+fn preview_import(request: Request<'_>) -> Result<Option<String>, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("图片数据格式错误".into());
+        return Err("文件数据格式错误".into());
     };
     let header = |key: &str| -> Result<String, String> {
         let raw = request.headers().get(key).and_then(|v| v.to_str().ok()).ok_or_else(|| format!("缺少参数 {key}"))?;
         percent_decode(raw)
     };
-    fsops::place_image(Path::new(&header("x-root")?), &header("x-dir")?, &header("x-name")?, bytes)
+    fsops::place_preview(Path::new(&header("x-root")?), &header("x-dir")?, &header("x-name")?, bytes)
 }
 
 #[tauri::command]
-fn image_import_paths(root: String, dir: String, paths: Vec<String>) -> Result<Vec<String>, String> {
-    fsops::place_image_paths(Path::new(&root), &dir, &paths)
+fn preview_import_paths(root: String, dir: String, paths: Vec<String>) -> Result<Vec<String>, String> {
+    fsops::place_preview_paths(Path::new(&root), &dir, &paths)
 }
 
 #[tauri::command]
@@ -1026,8 +1026,8 @@ pub fn run() {
             entry_trash,
             entry_open_external,
             attachment_save,
-            image_import,
-            image_import_paths,
+            preview_import,
+            preview_import_paths,
             attachment_import,
             attachment_copy,
             vault_config_read,

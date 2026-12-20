@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, baseName } from "../lib/api";
 import { bookOf } from "../lib/book";
-import { docKind, type DocKind } from "../lib/doctype";
+import { docKind, isReadOnly, type DocKind } from "../lib/doctype";
 import { useNoticeStore } from "./notice";
 import { useSearchStore } from "./search";
 import { useSettingsStore } from "./settings";
@@ -47,9 +47,12 @@ export const useBookStore = defineStore("book", () => {
       kind: docKind(n.path) ?? "note",
       draft: false,
     }));
-    const drafts: SheetItem[] = tabs.tabs
-      .filter((t) => t.draft && t.kind !== "image" && bookOf(t.path) === book)
-      .map((t) => ({ path: t.path, name: t.name, kind: t.kind === "image" ? "note" : t.kind, draft: true as const }));
+    const drafts: SheetItem[] = [];
+    for (const t of tabs.tabs) {
+      if (t.draft && !isReadOnly(t.kind) && bookOf(t.path) === book) {
+        drafts.push({ path: t.path, name: t.name, kind: t.kind, draft: true });
+      }
+    }
     return [...real, ...drafts];
   });
 

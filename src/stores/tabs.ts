@@ -2,8 +2,8 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, isWithin, remapPath } from "../lib/api";
-import { docKind, docName, isImagePath, type DocKind, type OpenKind } from "../lib/doctype";
-import { bumpImage, forgetImageMemory, retargetImageMemory } from "../lib/imageFile";
+import { docKind, docName, isHtmlPath, isImagePath, isReadOnly, type DocKind, type OpenKind } from "../lib/doctype";
+import { forgetImageMemory, retargetImageMemory } from "../lib/imageFile";
 import { formatDate, joinFrontMatter, parseMeta, setFrontMatterTags, splitFrontMatter } from "../lib/frontmatter";
 import { applyEol, detectEol, toLf, type Eol } from "../lib/eol";
 import { bookOf, isBookPath } from "../lib/book";
@@ -19,7 +19,9 @@ export interface Tab {
   path: string;
   /** 思维导图和流程图没有 Front Matter，body 是整个文件（换行统一为 LF） */
   kind: OpenKind;
-  /** 文件名即标题（不含扩展名） */
+  /** 外部更新只读文件时刷新当前视图，后台标签不缓存预览内容。 */
+  revision?: number;
+  /** 只读文件显示完整文件名，笔记和图省略扩展名 */
   name: string;
   /** 预览标签页：标题斜体，单击其他笔记时被替换；编辑或双击后固定 */
   preview: boolean;
@@ -90,6 +92,14 @@ export const useTabsStore = defineStore("tabs", () => {
   async function load(path: string, preview: boolean): Promise<Tab | null> {
     const vault = useVaultStore();
     if (!vault.root) return null;
+    const previewKind = isHtmlPath(path) ? "html" : isImagePath(path) ? "image" : null;
+    if (previewKind) {
+      return {
+        path, kind: previewKind, name: nameOf(path), preview,
+        frontMatter: "", savedFrontMatter: "", eol: "\n", body: "", savedBody: "",
+        tags: [], created: null, status: "saved", error: null, savedAt: null,
+      };
+    }
     const file = await api.readNote(vault.root, path);
     const eol = detectEol(file.content);
     const kind = docKind(path) ?? "note";
@@ -117,33 +127,11 @@ export const useTabsStore = defineStore("tabs", () => {
    * 打开笔记。`preview` 为 true 时（文件树单击）复用现有的预览标签页；
    * 已打开的笔记只激活，若以固定方式打开则同时固定。
    */
-  /** 图片不是笔记：不读进编辑器，单击就是固定标签 */
-  function openImage(path: string, record: boolean): void {
-    const existing = find(path);
-    if (existing) {
-      existing.preview = false;
-      existing.kind = "image";
-      existing.name = nameOf(path);
-      setActive(path, record);
-      return;
-    }
-    const tab: Tab = {
-      path, kind: "image", name: nameOf(path), preview: false, frontMatter: "", savedFrontMatter: "", eol: "\n",
-      body: "", savedBody: "", tags: [], created: null, status: "saved", error: null, savedAt: null,
-    };
-    const at = tabs.value.findIndex((t) => t.path === activePath.value);
-    tabs.value.splice(at >= 0 ? at + 1 : tabs.value.length, 0, tab);
-    setActive(path, record);
-  }
-
   async function open(path: string, opts: { preview?: boolean; record?: boolean } = {}): Promise<boolean> {
     // 表格簿本身不是文件：打开它停在上次看的那张表（表格簿总是以固定标签页打开）
     if (isBookPath(path)) return useBookStore().openBook(path);
-    if (isImagePath(path)) {
-      openImage(path, opts.record ?? true);
-      return true;
-    }
-    const preview = opts.preview ?? false;
+    // 图片沿用单击固定的行为，HTML 和笔记一样可以临时预览。
+    const preview = !isImagePath(path) && !!opts.preview;
     const request = ++navigation;
     const root = useVaultStore().root;
     const generation = vaultGeneration;
@@ -226,7 +214,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   function update(path: string, body: string) {
     const tab = find(path);
-    if (!tab || tab.body === body) return;
+    if (!tab || isReadOnly(tab.kind) || tab.body === body) return;
     tab.body = body;
     touch(tab);
   }
@@ -234,7 +222,7 @@ export const useTabsStore = defineStore("tabs", () => {
   /** 改写 Front Matter 里的标签，随正文一起自动保存 */
   function setTags(path: string, tags: string[]) {
     const tab = find(path);
-    if (!tab) return;
+    if (!tab || isReadOnly(tab.kind)) return;
     const fm = setFrontMatterTags(tab.frontMatter, tags);
     if (fm === tab.frontMatter) return;
     tab.frontMatter = fm;
@@ -282,7 +270,7 @@ export const useTabsStore = defineStore("tabs", () => {
   /** 立即保存；返回是否成功（没有改动也算成功） */
   async function save(path: string): Promise<boolean> {
     const early = find(path);
-    if (early?.kind === "image") return true;
+    if (isReadOnly(early?.kind)) return true;
     useEditorStore().pull(path);
     cancelTimer(path);
     // 同一轮写入可能有多个等待者，醒来后重新检查，避免同时写回不同快照。
@@ -290,7 +278,7 @@ export const useTabsStore = defineStore("tabs", () => {
     if (find(path) !== early) return true;
     const tab = find(path);
     const vault = useVaultStore();
-    if (!tab || !vault.root || tab.kind === "image") return true;
+    if (!tab || !vault.root || isReadOnly(tab.kind)) return true;
     // 草稿在磁盘上还没有文件，关闭即丢弃，不能按路径写出去
     if (tab.draft) return true;
     if (unchanged(tab) && tab.status !== "error") return true;
@@ -357,7 +345,7 @@ export const useTabsStore = defineStore("tabs", () => {
     while (saved && find(path) === tab) {
       useEditorStore().pull(path);
       if (unchanged(tab) && !inflight.has(path)) break;
-      if (tab.draft || tab.kind === "image" || !useVaultStore().root) break;
+      if (tab.draft || isReadOnly(tab.kind) || !useVaultStore().root) break;
       saved = await save(path);
     }
     if (find(path) !== tab) return true;
@@ -458,14 +446,11 @@ export const useTabsStore = defineStore("tabs", () => {
   async function reload(path: string) {
     const idx = tabs.value.findIndex((t) => t.path === path);
     if (idx < 0) return false;
-    if (tabs.value[idx].kind === "image" || isImagePath(path)) {
-      tabs.value[idx].kind = "image";
-      tabs.value[idx].name = nameOf(path);
-      tabs.value[idx].preview = false;
-      bumpImage(path);
+    const original = tabs.value[idx];
+    if (isReadOnly(original.kind)) {
+      original.revision = (original.revision ?? 0) + 1;
       return true;
     }
-    const original = tabs.value[idx];
     const { body, frontMatter } = original;
     try {
       const fresh = await load(path, original.preview);
@@ -537,8 +522,8 @@ export const useTabsStore = defineStore("tabs", () => {
     const changed = new Set(paths);
     for (const tab of [...tabs.value]) {
       if (!changed.has(tab.path) || inflight.has(tab.path)) continue;
-      if (tab.kind === "image") {
-        bumpImage(tab.path);
+      if (isReadOnly(tab.kind)) {
+        await reload(tab.path);
         continue;
       }
       let content: string;

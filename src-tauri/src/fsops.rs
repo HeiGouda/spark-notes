@@ -222,13 +222,14 @@ pub fn rename_entry(root: &Path, rel: &str, new_name: &str) -> Result<String, St
     }
 
     let file_name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    if let Some((_, ext)) = doctype::image_parts(&file_name) {
+    if let Some((_, ext)) = doctype::preview_parts(&file_name) {
         let dst = parent.join(format!("{name}{ext}"));
         if dst == src {
             return Ok(rel.to_string());
         }
         if dst.exists() && !same_path_ignoring_case(&src, &dst) {
-            return Err(format!("已存在同名图片：{name}"));
+            let label = if doctype::is_html_name(&file_name) { "HTML 文件" } else { "图片" };
+            return Err(format!("已存在同名{label}：{name}"));
         }
         fs::rename(&src, &dst).map_err(|e| io_err("重命名失败", &src, e))?;
         return rel_of(root, &dst);
@@ -442,8 +443,8 @@ fn is_generic_image_name(name: &str) -> bool {
         && doctype::image_parts(name).is_some()
 }
 
-/// 放进目录前的文件名。不是图片时返回 None。截图用 `image-年月日-时分秒.ext`。
-fn directory_image_name(raw: &str, stamp: &str) -> Option<String> {
+/// 放进目录前的文件名。不支持的文件返回 None。截图用 `image-年月日-时分秒.ext`。
+fn directory_preview_name(raw: &str, stamp: &str) -> Option<String> {
     let file = raw.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
     if file.is_empty() {
         return Some(format!("image-{stamp}.png"));
@@ -452,7 +453,7 @@ fn directory_image_name(raw: &str, stamp: &str) -> Option<String> {
         let ext = doctype::image_parts(file)?.1;
         return Some(format!("image-{stamp}{ext}"));
     }
-    doctype::image_parts(file)?;
+    doctype::preview_parts(file)?;
     Some(file.to_string())
 }
 
@@ -460,43 +461,43 @@ fn image_stamp_now() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
 }
 
-/// 把一张图片复制进文件夹。不是图片时返回 None（跳过，不报错）。同名加序号，不覆盖。
-pub fn place_image(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
-    place_image_at(root, dir_rel, raw_name, bytes, &image_stamp_now())
+/// 把图片或 HTML 复制进文件夹。不支持的文件返回 None（跳过，不报错）。同名加序号，不覆盖。
+pub fn place_preview(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+    place_preview_at(root, dir_rel, raw_name, bytes, &image_stamp_now())
 }
 
-pub(crate) fn place_image_at(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8], stamp: &str) -> Result<Option<String>, String> {
-    let Some(stored) = directory_image_name(raw_name, stamp) else {
+pub(crate) fn place_preview_at(root: &Path, dir_rel: &str, raw_name: &str, bytes: &[u8], stamp: &str) -> Result<Option<String>, String> {
+    let Some(stored) = directory_preview_name(raw_name, stamp) else {
         return Ok(None);
     };
     if book::is_book_path(dir_rel) {
-        return Err("不能把图片放进表格簿".into());
+        return Err("不能把图片或 HTML 放进表格簿".into());
     }
     let dir = resolve_dir(root, dir_rel)?;
     require_dir(&dir)?;
-    let (stem, ext) = doctype::image_parts(&stored).ok_or_else(|| format!("不是图片：{stored}"))?;
+    let (stem, ext) = doctype::preview_parts(&stored).ok_or_else(|| format!("不支持的文件：{stored}"))?;
     let stem = validate_name(stem)?;
     let path = unique_path(&dir, &stem, ext);
-    let mut f = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| io_err("添加图片失败", &path, e))?;
+    let mut f = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| io_err("添加文件失败", &path, e))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| {
         let _ = fs::remove_file(&path);
-        io_err("添加图片失败", &path, e)
+        io_err("添加文件失败", &path, e)
     })?;
     rel_of(root, &path).map(Some)
 }
 
-/// 从磁盘路径复制图片进文件夹。不是图片的路径跳过；读不到的图片返回错误。
-pub fn place_image_paths(root: &Path, dir_rel: &str, sources: &[String]) -> Result<Vec<String>, String> {
+/// 从磁盘复制图片或 HTML 到文件夹，跳过不支持的路径。
+pub fn place_preview_paths(root: &Path, dir_rel: &str, sources: &[String]) -> Result<Vec<String>, String> {
     let stamp = image_stamp_now();
     let mut out = Vec::new();
     for source in sources {
         let src = Path::new(source);
         let name = src.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if directory_image_name(&name, &stamp).is_none() {
+        if directory_preview_name(&name, &stamp).is_none() {
             continue;
         }
-        let bytes = fs::read(src).map_err(|e| io_err("读取图片失败", src, e))?;
-        if let Some(rel) = place_image_at(root, dir_rel, &name, &bytes, &stamp)? {
+        let bytes = fs::read(src).map_err(|e| io_err("读取文件失败", src, e))?;
+        if let Some(rel) = place_preview_at(root, dir_rel, &name, &bytes, &stamp)? {
             out.push(rel);
         }
     }
@@ -794,40 +795,40 @@ mod tests {
     }
 
     #[test]
-    fn place_images_copies_with_unique_names_and_skips_others() {
+    fn place_previews_copies_with_unique_names_and_skips_others() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         fs::create_dir_all(root.join("工作")).unwrap();
         fs::write(root.join("工作/评分.png"), b"old").unwrap();
         assert_eq!(
-            place_image_at(root, "工作", "评分.png", b"new", "20260924-160509").unwrap().as_deref(),
+            place_preview_at(root, "工作", "评分.png", b"new", "20260924-160509").unwrap().as_deref(),
             Some("工作/评分 1.png")
         );
         assert_eq!(fs::read(root.join("工作/评分.png")).unwrap(), b"old");
         assert_eq!(fs::read(root.join("工作/评分 1.png")).unwrap(), b"new");
         assert_eq!(
-            place_image_at(root, "工作", "image.png", b"shot", "20260924-160509").unwrap().as_deref(),
+            place_preview_at(root, "工作", "image.png", b"shot", "20260924-160509").unwrap().as_deref(),
             Some("工作/image-20260924-160509.png")
         );
         assert_eq!(
-            place_image_at(root, "工作", "", b"shot2", "20260924-160509").unwrap().as_deref(),
+            place_preview_at(root, "工作", "", b"shot2", "20260924-160509").unwrap().as_deref(),
             Some("工作/image-20260924-160509 1.png")
         );
         assert_eq!(
-            place_image_at(root, "工作", "image.JPEG", b"j", "20260924-160509").unwrap().as_deref(),
+            place_preview_at(root, "工作", "image.JPEG", b"j", "20260924-160509").unwrap().as_deref(),
             Some("工作/image-20260924-160509.JPEG")
         );
-        assert_eq!(place_image_at(root, "", "Photo.JPEG", b"j", "s").unwrap().as_deref(), Some("Photo.JPEG"));
-        assert!(place_image_at(root, "工作", "说明.txt", b"t", "x").unwrap().is_none());
-        assert!(place_image_at(root, "工作", "图.bmp", b"b", "x").unwrap().is_none());
+        assert_eq!(place_preview_at(root, "", "Photo.JPEG", b"j", "s").unwrap().as_deref(), Some("Photo.JPEG"));
+        assert!(place_preview_at(root, "工作", "说明.txt", b"t", "x").unwrap().is_none());
+        assert!(place_preview_at(root, "工作", "图.bmp", b"b", "x").unwrap().is_none());
         fs::create_dir_all(root.join("周报.book")).unwrap();
-        assert!(place_image_at(root, "周报.book", "a.png", b"a", "x").unwrap_err().contains("表格簿"));
+        assert!(place_preview_at(root, "周报.book", "a.png", b"a", "x").unwrap_err().contains("表格簿"));
 
         let outside = tmp.path().join("src");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("照片.jpg"), b"jpg").unwrap();
         fs::write(outside.join("笔记.txt"), b"txt").unwrap();
-        let saved = place_image_paths(
+        let saved = place_preview_paths(
             root,
             "",
             &[
@@ -838,6 +839,25 @@ mod tests {
         .unwrap();
         assert_eq!(saved, vec!["照片.jpg"]);
         assert_eq!(fs::read(root.join("照片.jpg")).unwrap(), b"jpg");
+    }
+
+    #[test]
+    fn html_import_rename_move_and_trash_preserve_bytes_and_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("学习")).unwrap();
+        let src = "<h1>示例</h1>".as_bytes();
+        let file = place_preview(root, "学习", "例子.HtML", src).unwrap().unwrap();
+        let second = place_preview(root, "学习", "例子.HtML", b"second").unwrap().unwrap();
+        assert_ne!(file, second);
+        let renamed = rename_entry(root, &file, "示例").unwrap();
+        assert_eq!(renamed, "学习/示例.HtML");
+        let moved = move_entry(root, &renamed, "").unwrap();
+        assert_eq!(fs::read(root.join(&moved)).unwrap(), src);
+        trash_entry(root, &moved).unwrap();
+        assert!(!root.join(&moved).exists());
+        trash_restore(root, &trash_list(root).unwrap()[0].id).unwrap();
+        assert_eq!(fs::read(root.join(&moved)).unwrap(), src);
     }
 
     #[test]

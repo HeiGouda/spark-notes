@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import { api, dirOf, type SearchHit } from "../lib/api";
-import { DOC_ICON, DOC_LABEL, docKind } from "../lib/doctype";
+import { DOC_ICON, DOC_LABEL, docKind, fileNameClass } from "../lib/doctype";
 import { SHEET_SEP, bookName, bookOf } from "../lib/book";
 import { useVaultStore } from "../stores/vault";
 import { useTabsStore } from "../stores/tabs";
@@ -141,7 +141,9 @@ function open(hit: SearchHit, pin = false) {
         @keydown.enter="open(h)"
       >
         <div class="result-title">
-          <Icon :name="DOC_ICON[docKind(h.path) ?? 'note']" sm /><span v-if="bookOf(h.path)" class="result-dir">{{ bookName(bookOf(h.path)!) }}{{ SHEET_SEP }}</span>{{ h.title }}
+          <Icon :name="DOC_ICON[docKind(h.path) ?? 'note']" sm />
+          <span v-if="bookOf(h.path)" class="result-dir">{{ bookName(bookOf(h.path)!) }}{{ SHEET_SEP }}</span>
+          <span :class="fileNameClass(h.path)">{{ h.title }}</span>
           <span class="result-dir">{{ [kindTag(h.path), dirOf(bookOf(h.path) ?? h.path)].filter(Boolean).join(" · ") }}</span>
         </div>
         <div class="result-snip">

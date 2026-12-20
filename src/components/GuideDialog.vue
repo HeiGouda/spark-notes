@@ -111,6 +111,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <h4>文件树</h4>
             <ul>
               <li>单击打开笔记；用鼠标拖动笔记或文件夹，可以移到别的文件夹里。</li>
+              <li>把 HTML 或 SVG 文件放进笔记库的普通文件夹，或右键文件夹选择“添加图片或 HTML”。单击 HTML 预览，双击固定标签。网页之间可用相对链接跳转，请保留所有配套文件的目录结构。仅对可信 HTML 点击“启用交互”来运行内嵌脚本，切走或刷新会重置页面。打开 SVG 后可按住 {{ isMac ? "Cmd" : "Ctrl" }} 滚动缩放。</li>
               <li>右键笔记或文件夹可以重命名（F2）、隐藏、删除（{{ isMac ? "Cmd+Backspace" : "Delete" }}）、收藏、复制路径、{{ isMac ? "在访达中显示" : "在资源管理器中打开" }}。</li>
               <li>隐藏的笔记和文件夹只是不在文件树里显示，搜索和链接照常可用；在 <a href="#" @click.prevent="openSettings('hidden')">设置 → 已隐藏</a> 里恢复。</li>
               <li>删除的内容会先进入回收站，不会立刻消失。</li>

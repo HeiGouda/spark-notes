@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import Icon from "./Icon.vue";
 import type { MenuEntry } from "./MenuList.vue";
 import { sheetNameProblem } from "../lib/book";
-import { DOC_ICON, DOC_LABEL, type DocKind } from "../lib/doctype";
+import { DOC_ICON, DOC_LABEL, fileNameClass, type DocKind } from "../lib/doctype";
 import { useBookStore, type SheetItem } from "../stores/book";
 import { useTabsStore } from "../stores/tabs";
 import { useContextMenuStore } from "../stores/contextMenu";
@@ -246,7 +246,7 @@ const unsupportedTip = computed(() => `这些项目无法显示成表：\n${book
             />
           </template>
           <template v-else>
-            <span class="name">{{ s.name }}</span>
+            <span class="name" :class="fileNameClass(s.path)">{{ s.name }}</span>
             <span v-if="s.draft" class="sheet-badge">草稿</span>
           </template>
         </div>

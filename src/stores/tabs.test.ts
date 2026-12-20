@@ -84,6 +84,40 @@ describe("tabs store 自动保存", () => {
     expect(tabs.tabs).toHaveLength(1);
   });
 
+  it("HTML 和笔记共用预览位，固定后切换保留标签，SVG 单击固定", async () => {
+    files.set("a.md", "正文");
+    const tabs = useTabsStore();
+    await tabs.open("a.md", { preview: true });
+    await tabs.open("学习/页面.HTML", { preview: true });
+    expect(tabs.tabs).toHaveLength(1);
+    expect(tabs.active).toMatchObject({ kind: "html", preview: true, name: "页面.HTML", body: "" });
+    await tabs.open("学习/页面.HTML");
+    await tabs.open("a.md", { preview: true });
+    await tabs.open("图.SVG", { preview: true });
+    expect(tabs.active).toMatchObject({ kind: "image", preview: false, name: "图.SVG" });
+    await tabs.open("另一个.htm", { preview: true });
+    expect(tabs.tabs.map(t => t.path)).toEqual(["学习/页面.HTML", "另一个.htm", "图.SVG"]);
+  });
+
+  it("恢复、改名、刷新和关闭只读标签不读取或写回 Markdown", async () => {
+    const tabs = useTabsStore();
+    vi.mocked(api.readNote).mockClear();
+    await tabs.restore(["a.htm", "图.svg", "b.html"], "图.svg");
+    expect(tabs.active?.kind).toBe("image");
+    expect(tabs.tabs).toHaveLength(3);
+    tabs.remap("a.htm", "学习/页面.htm");
+    const path = "学习/页面.htm";
+    await tabs.onExternalChange([path, "图.svg"]);
+    expect(tabs.tabs[0]).toMatchObject({ name: "页面.htm", kind: "html", revision: 1 });
+    tabs.update(path, "不能写入");
+    tabs.setTags(path, ["不能写入"]);
+    expect(tabs.tabs[0]).toMatchObject({ status: "saved", body: "", tags: [] });
+    expect(await tabs.flushAll()).toBe(true);
+    expect(await tabs.closeAll()).toBe(true);
+    expect(api.readNote).not.toHaveBeenCalled();
+    expect(writeNote).not.toHaveBeenCalled();
+  });
+
   it("预览标签页：单击其他笔记时被替换，编辑后固定", async () => {
     files.set("a.md", "a\n");
     files.set("b.md", "b\n");

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { readPreviewFile } from "../lib/api";
 import { wheelZoomFactor } from "../editor/imageLightbox";
-import { imageCanvas, imageGrabKey, imageLivePaint, imageMemory, imageRevision, imageSpaceReserved, imageStatus, fitImageScale, pannedImageLayout, saveImageMemory, zoomedImageLayout } from "../lib/imageFile";
+import { imageCanvas, imageGrabKey, imageLivePaint, imageMemory, imageSpaceReserved, imageStatus, fitImageScale, pannedImageLayout, saveImageMemory, zoomedImageLayout } from "../lib/imageFile";
 import { useUiStore } from "../stores/ui";
 import { useVaultStore } from "../stores/vault";
 
@@ -49,8 +50,9 @@ let settleTimer = 0;
 let lastPct = Number.NaN;
 const ZOOM_SETTLE_MS = 100;
 
-const src = computed(() => (vault.root ? convertFileSrc(vault.absolutePath(props.path)) : ""));
-const rev = computed(() => imageRevision(props.path));
+const svg = /\.svg$/i.test(props.path);
+const src = ref(svg ? "" : convertFileSrc(vault.absolutePath(props.path)));
+const controller = svg ? new AbortController() : null;
 const shownScale = computed(() => {
   if (manual.value) return scale.value;
   if (!natural.value.w || !viewW.value || !viewH.value) return 1;
@@ -482,6 +484,15 @@ function onScroll() {
 
 let observer: ResizeObserver | null = null;
 onMounted(() => {
+  if (controller) {
+    void readPreviewFile(vault.absolutePath(props.path), controller.signal)
+      .then((blob) => {
+        if (alive) src.value = URL.createObjectURL(blob);
+      })
+      .catch(() => {
+        if (alive) onError();
+      });
+  }
   measure();
   frame.value?.addEventListener("wheel", onWheel, { passive: false });
   frame.value?.addEventListener("scroll", onScroll, { passive: true });
@@ -495,6 +506,8 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   alive = false;
+  controller?.abort();
+  if (svg && src.value) URL.revokeObjectURL(src.value);
   disarmGrab();
   cancelSettle();
   cancelPaint();
@@ -517,8 +530,8 @@ watch(layout, () => {
     <p v-if="error" class="image-error">{{ error }}</p>
     <div v-else ref="canvas" class="image-canvas" :style="{ width: layout.canvasW + 'px', height: layout.canvasH + 'px' }">
       <img
+        v-if="src"
         ref="photo"
-        :key="rev"
         :src="src"
         alt=""
         draggable="false"

@@ -1,6 +1,6 @@
 //! 笔记库里 Spark 认识的文件：笔记 `.md`、思维导图 `.mind.mmd`、流程图 `.flow.mmd`，
-//! 以及普通文件夹里单独列出的图片。扩展名不区分大小写。
-//! 笔记和图显示时去掉整个扩展名；图片保留扩展名，也不算进 `DocKind`（不是 Markdown）。
+//! 以及普通文件夹里单独列出的图片和 HTML。扩展名不区分大小写。
+//! 笔记和图显示时去掉整个扩展名；只读文件保留扩展名，也不算进 `DocKind`（不是 Markdown）。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocKind {
@@ -64,20 +64,30 @@ pub fn is_doc(path: &str) -> bool {
 /// 目录里单独成行的图片。顺序把 `.jpeg` 放在 `.jpg` 前面，避免短后缀先截断。
 const IMAGE_EXTS: &[&str] = &[".jpeg", ".jpg", ".png", ".gif", ".webp", ".svg"];
 
-/// 文件名是图片时返回（主名, 含点的原扩展名）。路径只看最后一段；`.png` 这种没有主名的不算。
-pub fn image_parts(name: &str) -> Option<(&str, &str)> {
+/// 只看最后一段，保留原扩展名大小写，排除没有主名的文件。
+fn parts<'a>(name: &'a str, extensions: &[&str]) -> Option<(&'a str, &'a str)> {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let lower = file.to_ascii_lowercase();
-    for ext in IMAGE_EXTS {
-        if lower.len() > ext.len() && lower.ends_with(ext) {
-            let stem_len = file.len() - ext.len();
-            let stem = &file[..stem_len];
-            if !stem.is_empty() && !stem.ends_with(['/', '\\']) {
-                return Some((stem, &file[stem_len..]));
-            }
-        }
+    let (stem, ext) = file.split_at(file.rfind('.')?);
+    if stem.is_empty() || !extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
+        return None;
     }
-    None
+    Some((stem, ext))
+}
+
+pub fn image_parts(name: &str) -> Option<(&str, &str)> {
+    parts(name, IMAGE_EXTS)
+}
+
+fn html_parts(name: &str) -> Option<(&str, &str)> {
+    parts(name, &[".html", ".htm"])
+}
+
+pub fn is_html_name(name: &str) -> bool {
+    html_parts(name).is_some()
+}
+
+pub fn preview_parts(name: &str) -> Option<(&str, &str)> {
+    html_parts(name).or_else(|| image_parts(name))
 }
 
 pub fn is_image_name(name: &str) -> bool {
@@ -119,6 +129,16 @@ mod tests {
         assert_eq!(display_name("d/img.png"), "img.png");
         assert_eq!(strip_ext("工作/读书 导图.mind.mmd"), "工作/读书 导图");
         assert_eq!(strip_ext("img.png"), "img.png");
+    }
+
+    #[test]
+    fn html_keeps_extension_and_is_neither_image_nor_markdown() {
+        assert_eq!(preview_parts("学习/练习.HtML"), Some(("练习", ".HtML")));
+        assert!(is_html_name("a.htm"));
+        assert!(!is_html_name("dir/.html"));
+        assert!(!is_html_name("笔记.html.md"));
+        assert!(!is_image_name("笔记.html"));
+        assert!(!is_doc("笔记.html"));
     }
 
     #[test]

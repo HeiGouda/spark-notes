@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export interface TreeNode {
   name: string;
@@ -126,6 +126,14 @@ export interface TrashItem {
   isDir: boolean;
 }
 
+/** 预览使用当前笔记库的 asset 协议。Tauri 对大写 .SVG 可能返回 text/html，按矢量图片解码。 */
+export async function readPreviewFile(absolutePath: string, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(convertFileSrc(absolutePath), { signal, cache: "no-store" });
+  if (!response.ok) throw new Error(`读取失败（${response.status}）`);
+  const blob = await response.blob();
+  return /\.svg$/i.test(absolutePath) ? blob.slice(0, blob.size, "image/svg+xml") : blob;
+}
+
 export const api = {
   watch: (root: string) => invoke<void>("vault_watch", { root }),
   indexSync: (root: string) => invoke<SyncStats>("index_sync", { root }),
@@ -167,18 +175,18 @@ export const api = {
     }),
   importAttachment: (root: string, note: string, source: string) =>
     invoke<string>("attachment_import", { root, note, source }),
-  /** 把一张图片复制进文件夹。不是图片时返回 null。同名加序号，不覆盖 */
-  importImage: (root: string, dir: string, name: string, bytes: Uint8Array) =>
-    invoke<string | null>("image_import", bytes, {
+  /** 把图片或 HTML 复制进文件夹。不支持时返回 null。同名加序号，不覆盖 */
+  importPreview: (root: string, dir: string, name: string, bytes: Uint8Array) =>
+    invoke<string | null>("preview_import", bytes, {
       headers: {
         "x-root": encodeURIComponent(root),
         "x-dir": encodeURIComponent(dir),
         "x-name": encodeURIComponent(name),
       },
     }),
-  /** 从本机路径复制图片。不是图片的路径跳过 */
-  importImagePaths: (root: string, dir: string, paths: string[]) =>
-    invoke<string[]>("image_import_paths", { root, dir, paths }),
+  /** 从本机路径复制图片或 HTML，跳过不支持的文件 */
+  importPreviewPaths: (root: string, dir: string, paths: string[]) =>
+    invoke<string[]>("preview_import_paths", { root, dir, paths }),
   /** 把一张思维导图里的图片复制到另一张图的 `名称.mind.assets/`，返回新的相对路径 */
   copyAttachment: (root: string, srcNote: string, link: string, dstNote: string) =>
     invoke<string>("attachment_copy", { root, srcNote, link, dstNote }),

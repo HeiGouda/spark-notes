@@ -239,7 +239,7 @@ ul { list-style: none }
 .pal-row.on { background: var(--accent-soft) }
 .pal-row .ico { color: var(--muted) }
 .pal-row .pt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.pal-row .pt b { color: var(--accent); font-weight: 600 }
+:where(.pal-row .pt) b { color: var(--accent); font-weight: 600 }
 .pal-row .pc { font-size: 11.5px; color: var(--muted); white-space: nowrap }
 .pal-empty { padding: 12px 10px; color: var(--muted); font-size: 12.5px }
 .pal-foot { display: flex; gap: 14px; padding: 8px 10px 4px; border-top: 1px solid var(--line); margin-top: 6px; font-size: 11.5px; color: var(--muted); flex: none }

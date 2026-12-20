@@ -256,7 +256,6 @@ export interface ImageMemory {
 }
 
 const memory = new Map<string, ImageMemory>();
-const revisions = new Map<string, number>();
 
 export function imageMemory(path: string): ImageMemory | null {
   return memory.get(path) ?? null;
@@ -266,14 +265,6 @@ export function saveImageMemory(path: string, state: ImageMemory): void {
   memory.set(path, state);
 }
 
-export function imageRevision(path: string): number {
-  return revisions.get(path) ?? 0;
-}
-
-export function bumpImage(path: string): void {
-  revisions.set(path, (revisions.get(path) ?? 0) + 1);
-}
-
 export function retargetImageMemory(from: string, to: string): void {
   for (const key of [...memory.keys()]) {
     const next = remapPath(key, from, to);
@@ -281,17 +272,10 @@ export function retargetImageMemory(from: string, to: string): void {
     memory.set(next, memory.get(key)!);
     memory.delete(key);
   }
-  for (const key of [...revisions.keys()]) {
-    const next = remapPath(key, from, to);
-    if (next === key) continue;
-    revisions.set(next, revisions.get(key)!);
-    revisions.delete(key);
-  }
 }
 
 export function forgetImageMemory(prefix: string): void {
   for (const key of [...memory.keys()]) if (isWithin(key, prefix)) memory.delete(key);
-  for (const key of [...revisions.keys()]) if (isWithin(key, prefix)) revisions.delete(key);
 }
 
 /** 当前图片标签的像素尺寸和缩放，供状态栏读取 */

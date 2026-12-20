@@ -12,7 +12,7 @@ import { useTabsStore } from "../stores/tabs";
 import { useNoticeStore } from "../stores/notice";
 import { useContextMenuStore } from "../stores/contextMenu";
 import { fileManagerName, isMac } from "../lib/platform";
-import { DOC_TAG, docKind, fileIcon, fileNameClass, imageParts, isImagePath } from "../lib/doctype";
+import { DOC_TAG, docKind, fileIcon, fileNameClass, isImagePath, previewParts } from "../lib/doctype";
 import { imagePlaceDir } from "../lib/imageFile";
 import { clipboardFiles } from "../editor/attachments";
 import { newItems } from "../lib/newMenu";
@@ -168,7 +168,7 @@ function onMenu(e: MouseEvent, node: TreeNode) {
   const items: MenuEntry[] = [
     ...newItems(dir),
     ...(isFolder(node) ? [{ kind: "item", label: "文件夹外观", action: () => emit("appearance", node) } as MenuEntry] : []),
-    ...(isFolder(node) ? [{ kind: "item", label: "添加图片", action: () => void vault.pickImages(node.path) } as MenuEntry] : []),
+    ...(isFolder(node) ? [{ kind: "item", label: "添加图片或 HTML", action: () => void vault.pickPreviewFiles(node.path) } as MenuEntry] : []),
     { kind: "sep" },
     ...(docKind(node.path) === "note"
       ? [{ kind: "item", label: "用 AI 生成思维导图", action: () => useMindGenStore().start(node.path) } as MenuEntry, { kind: "sep" } as MenuEntry]
@@ -188,7 +188,7 @@ function onMenu(e: MouseEvent, node: TreeNode) {
 let committing = false;
 
 function renameSeed(node: TreeNode): string {
-  return isImagePath(node.path) ? (imageParts(node.name)?.stem ?? node.name) : node.name;
+  return (!node.isDir && previewParts(node.path)?.stem) || node.name;
 }
 
 async function commitRename(node: TreeNode, input: HTMLInputElement) {
@@ -246,10 +246,10 @@ async function importExternal(e: DragEvent, node: TreeNode) {
   endDrag();
   const dir = imagePlaceDir(null, null, { path: node.path, isDir: isFolder(node), book: !!node.book });
   if (dir == null) {
-    useNoticeStore().report("无法添加图片", "不能把图片放进表格簿");
+    useNoticeStore().report("无法添加文件", "不能把图片或 HTML 放进表格簿");
     return;
   }
-  await vault.addImageFiles(dir, files);
+  await vault.addPreviewFiles(dir, files);
 }
 
 function onDragOver(e: DragEvent, node: TreeNode) {
@@ -345,7 +345,7 @@ function dropClass(node: TreeNode) {
         @keydown="onRenameKey($event, node)"
         @blur="commitRename(node, $event.target as HTMLInputElement)"
       />
-      <span v-if="vault.renaming === node.path && isImagePath(node.path)" class="row-ext">{{ imageParts(node.path)?.ext }}</span>
+      <span v-if="vault.renaming === node.path && !node.isDir && previewParts(node.path)" class="row-ext">{{ previewParts(node.path)?.ext }}</span>
       <span v-else-if="vault.renaming !== node.path" class="name" :class="nameClass(node)">{{ node.name }}</span>
       <span v-if="!node.isDir && DOC_TAG[docKind(node.path) ?? 'note']" class="kind-tag">{{ DOC_TAG[docKind(node.path) ?? 'note'] }}</span>
       <Icon v-if="vault.favorites.has(node.path)" class="star" name="star" sm />

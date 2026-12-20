@@ -191,6 +191,8 @@ fn flatten<'a>(nodes: &'a [TreeNode], out: &mut Vec<&'a TreeNode>) {
 fn reconcile(root: &Path, nodes: &[TreeNode], times: &mut Times) {
     let mut all = Vec::new();
     flatten(nodes, &mut all);
+    // HTML 只在激活标签时读取，文件树排序直接用扫描到的文件系统时间。
+    all.retain(|n| n.is_dir || !crate::doctype::is_html_name(&n.path));
     let present: HashSet<&str> = all.iter().map(|n| n.path.as_str()).collect();
     times.retain(|k, _| present.contains(k.as_str()));
     if let Ok(mut cache) = hash_cache().lock() {
@@ -365,6 +367,16 @@ mod tests {
 
     fn stamp(created: u64, modified: u64, hash: &str) -> Stamp {
         Stamp { created, modified, hash: hash.into() }
+    }
+
+    #[test]
+    fn html_uses_metadata_without_reading_body_for_timestamps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("演示.HTML"), "<p>你好</p>").unwrap();
+        let nodes = scan(root);
+        assert!(find(&nodes, "演示.HTML").modified_ms.is_some());
+        assert!(!load(root).unwrap().contains_key("演示.HTML"));
     }
 
     fn scan(root: &Path) -> Vec<TreeNode> {

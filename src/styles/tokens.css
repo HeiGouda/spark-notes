@@ -75,11 +75,22 @@
   color-scheme: dark;
 }
 
-/* 文件名按类型上色，沿用正文语义色，五套主题一起变深浅。笔记和文件夹不加这些类。 */
-.name-mind { color: var(--md-quote); }
-.name-flow { color: var(--md-link); }
-.name-image { color: var(--md-task); }
-.name-book { color: var(--md-tag); }
+/* 文件类型使用独立色板，正文强调色相同的主题也能区分文件。 */
+:root {
+  --file-mind: #2356ad; --file-flow: #00666d; --file-image: #33692d;
+  --file-book: #7241a1; --file-html: #994007; --file-svg: #a02960;
+}
+:root:is(.night, .black) {
+  --file-mind: #8ebaff; --file-flow: #62d8dd; --file-image: #95d887;
+  --file-book: #ceacff; --file-html: #ffb268; --file-svg: #ff98bd;
+}
+.name-note { color: var(--ink); }
+.name-mind { color: var(--file-mind); }
+.name-flow { color: var(--file-flow); }
+.name-image { color: var(--file-image); }
+.name-book { color: var(--file-book); }
+.name-html { color: var(--file-html); }
+.name-svg { color: var(--file-svg); }
 
 /* 桌面与移动端的长对话共用入口。 */
 .thread-earlier { display: block; margin: 8px auto; border: 0; border-radius: 6px; padding: 8px 12px; background: var(--hover); color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer }

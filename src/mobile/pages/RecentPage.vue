@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import Icon from "../Icon.vue";
 import { back } from "../nav";
-import { DOC_TAG, docKind, isImagePath } from "../../lib/doctype";
+import { DOC_TAG, docKind, fileNameClass, isImagePath } from "../../lib/doctype";
 import type { IconName } from "../icons";
 import { folderLabel, recentOpened, timeLabel } from "../browse";
 import { useMobile } from "../store";
@@ -30,7 +30,7 @@ function iconOf(path: string): IconName {
       <button v-for="r in notes" :key="r.node.path" class="row" @click="open(r.node.path)">
         <span class="ic"><Icon :name="iconOf(r.node.path)" :size="20" /></span>
         <span class="main">
-          <div class="name">{{ r.node.name }}<span v-if="DOC_TAG[docKind(r.node.path) ?? 'note']" class="badge">{{ DOC_TAG[docKind(r.node.path) ?? 'note'] }}</span></div>
+          <div class="name" :class="fileNameClass(r.node.path, !!r.node.book)">{{ r.node.name }}<span v-if="DOC_TAG[docKind(r.node.path) ?? 'note']" class="badge">{{ DOC_TAG[docKind(r.node.path) ?? 'note'] }}</span></div>
           <div class="sub">{{ folderLabel(r.node.path) }} · {{ timeLabel(r.openedAt) }}</div>
         </span>
       </button>

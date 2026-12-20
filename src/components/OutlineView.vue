@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useEditorStore } from "../stores/editor";
+import { isReadOnly } from "../lib/doctype";
 import { useTabsStore } from "../stores/tabs";
 import { goTo } from "../editor/navigate";
 import { scrollItemToCenter } from "../lib/deskShelf";
@@ -56,6 +57,7 @@ watch(
 <template>
   <div class="side-view">
     <div v-if="tabs.active?.kind === 'image'" class="side-empty">这张图片没有大纲</div>
+    <div v-else-if="tabs.active?.kind === 'html'" class="side-empty">HTML 预览没有笔记大纲</div>
     <ul v-else ref="list" class="tree">
       <li
         v-for="(h, i) in editor.headings"
@@ -71,7 +73,7 @@ watch(
         <span class="name">{{ h.text || "（空标题）" }}</span>
       </li>
     </ul>
-    <div v-if="tabs.active?.kind !== 'image' && !editor.editor" class="side-empty">打开一篇笔记后显示它的标题层级</div>
-    <div v-else-if="tabs.active?.kind !== 'image' && !editor.headings.length" class="side-empty">这篇笔记还没有标题</div>
+    <div v-if="!isReadOnly(tabs.active?.kind) && !editor.editor" class="side-empty">打开一篇笔记后显示它的标题层级</div>
+    <div v-else-if="!isReadOnly(tabs.active?.kind) && !editor.headings.length" class="side-empty">这篇笔记还没有标题</div>
   </div>
 </template>

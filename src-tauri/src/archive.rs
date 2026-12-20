@@ -7,6 +7,11 @@ use std::path::{Component, Path};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+// 本地备份也带上普通文件夹里的 HTML，不改变 WebDAV 自动上传的范围。
+fn include_file(rel: &str) -> bool {
+    should_sync(rel) || (crate::doctype::is_html_name(rel) && !rel.split('/').any(|p| p.starts_with('.')))
+}
+
 pub fn export_zip(root: &Path, dest: &Path) -> Result<usize, String> {
     if !root.is_dir() {
         return Err("笔记库目录不存在".into());
@@ -45,7 +50,7 @@ fn add_dir(
                 continue;
             }
             add_dir(zip, root, &path, options, this_zip, count)?;
-        } else if kind.is_file() && should_sync(&rel) {
+        } else if kind.is_file() && include_file(&rel) {
             if this_zip.is_some_and(|z| z.file_name() == path.file_name() && fs::canonicalize(&path).ok().as_deref() == Some(z)) {
                 continue;
             }
@@ -86,7 +91,7 @@ pub fn import_zip(zip_path: &Path, dest: &Path) -> Result<usize, String> {
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("无法读取 zip：{e}"))?;
         let name = entry.name().replace('\\', "/");
-        if name.ends_with('/') || !safe_rel(&name) || !should_sync(name.trim_end_matches('/')) {
+        if name.ends_with('/') || !safe_rel(&name) || !include_file(&name) {
             continue;
         }
         let dest_path = dest.join(Path::new(&name));
@@ -123,10 +128,14 @@ mod tests {
         fs::write(root.join("周报.assets/a.png"), b"png").unwrap();
         fs::write(root.join(".ttnote/config/order.json"), "{}").unwrap();
         fs::write(root.join(".ttnote/history/old.md"), "旧").unwrap();
+        fs::write(root.join("示例.htm"), "<p>你好</p>").unwrap();
+        fs::write(root.join("插图.svg"), "<svg/>").unwrap();
         let zip_path = tmp.path().join("out.zip");
-        assert_eq!(export_zip(&root, &zip_path).unwrap(), 3);
+        assert_eq!(export_zip(&root, &zip_path).unwrap(), 5);
         let dest = tmp.path().join("imported");
-        assert_eq!(import_zip(&zip_path, &dest).unwrap(), 3);
+        assert_eq!(import_zip(&zip_path, &dest).unwrap(), 5);
+        assert_eq!(fs::read_to_string(dest.join("示例.htm")).unwrap(), "<p>你好</p>");
+        assert_eq!(fs::read_to_string(dest.join("插图.svg")).unwrap(), "<svg/>");
         assert_eq!(fs::read_to_string(dest.join("周报.md")).unwrap(), "正文");
         assert!(dest.join(".ttnote/config/order.json").is_file());
         assert!(!dest.join(".ttnote/history/old.md").exists());
